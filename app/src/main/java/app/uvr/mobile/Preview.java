@@ -66,6 +66,18 @@ final class Preview {
             redraw.run();
         } catch (Exception e) { error(); }
     }
+    float speed=1f,pitch=1f;
+    boolean loop;
+    void effects(float rate,int key,boolean repeat) {
+        speed=rate;pitch=(float)Math.pow(2,key/12.0);loop=repeat;
+        if(playing) apply();
+    }
+    private void apply(){
+        try {
+            player.setLooping(loop);
+            player.setPlaybackParams(new PlaybackParams().setPitch(pitch).setSpeed(speed));
+        }catch(RuntimeException ex){Toast.makeText(ctx,"当前设备不支持此播放设置",Toast.LENGTH_SHORT).show();}
+    }
     private void start() {
         if (manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             Toast.makeText(ctx,"暂时无法播放，请稍后重试",Toast.LENGTH_SHORT).show();
@@ -78,7 +90,7 @@ final class Preview {
                 else ctx.registerReceiver(unplugged,f);
                 registered=true;
             }
-            player.start();
+            player.start();apply();
             playing=true;
         }
         redraw.run();

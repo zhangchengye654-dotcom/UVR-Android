@@ -53,6 +53,9 @@ final class Artwork extends View {
             case "history":
                 c.drawArc(3,3,21,21,-153,299,false,p);
                 line(c,2.4f,3.8f,2.4f,8.5f,7,8.5f); line(c,12,7,12,12,15.5f,14); break;
+            case "settings":
+                line(c,3,6,8,6);line(c,13,6,21,6);c.drawCircle(10.5f,6,2.5f,p);
+                line(c,3,17,13,17);line(c,18,17,21,17);c.drawCircle(15.5f,17,2.5f,p);break;
             case "info":
                 c.drawCircle(12,12,9,p); dot(c,12,8,1.15f); line(c,12,11,12,16); break;
             case "plus": line(c,12,5,12,19); line(c,5,12,19,12); break;

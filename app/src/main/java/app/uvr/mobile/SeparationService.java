@@ -12,9 +12,9 @@ import android.util.Log;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.*;
+import java.util.concurrent.*;
+
 
 public final class SeparationService extends Service {
     private static final String CHANNEL="split";
@@ -32,7 +32,7 @@ public final class SeparationService extends Service {
         WORKER.execute(()->{
             SharedPreferences prefs=TrackPair.prefs(app);
             ContentResolver resolver=app.getContentResolver();
-            for (String key:new String[]{"pending-v","pending-m"}) {
+            for (String key:new String[]{"pending-v","pending-m","pending-0","pending-1","pending-2","pending-3","pending-4","pending-5"}) {
                 String saved=prefs.getString(key,null);
                 if (saved==null) continue;
                 Uri u=Uri.parse(saved);
@@ -44,14 +44,26 @@ public final class SeparationService extends Service {
                 } catch (RuntimeException ignored) {}
                 prefs.edit().remove(key).apply();
             }
-            new File(app.getCacheDir(),"decode.pcm").delete();
+            clean(app);
+            if(prefs.getBoolean("npuCrash",false))prefs.edit().putInt("model",3).putString("npuStatus","上次加速意外中断，已切回 Ultra CPU").remove("npuCrash").apply();
+            File[] cache=app.getFilesDir().listFiles();
+            Catalog.Asset next=Updates.available(app);
+            if(cache!=null)for(File file:cache)if(file.getName().startsWith("UVR-Android-")&&
+                (next==null||!file.getName().startsWith(next.name)))file.delete();
         });
     }
 
     static final class Session {
-        final Uri source;
-        final String name;
-        final boolean hq;
+        volatile Uri source;
+        volatile String name;
+        final Uri[] sources;
+        final String[] names;
+        final Options opt;
+        final int startSec,seconds;
+        final TrackPair old;
+        final int[] gain;
+        volatile int index;
+        long bytes;
         final long start=SystemClock.elapsedRealtime();
         volatile String stage="正在读取音频";
         volatile int percent;
@@ -59,17 +71,18 @@ public final class SeparationService extends Service {
         volatile boolean cancel,finishing,done;
         volatile String failure;
         volatile TrackPair result;
-        Session(Uri uri,String name,boolean hq) {
-            this.source=uri; this.name=name; this.hq=hq;
+        Session(Context c,Uri[] src,String[] n,int start,int length,TrackPair previous,int[] gains){
+            sources=src;names=n;source=src[0];name=n[0];opt=new Options(c);
+            startSec=start;seconds=length;old=previous;gain=gains;
         }
         void check() throws IOException {
             if (cancel) throw new IOException("已取消分离");
         }
     }
 
-    static Session begin(Context ctx, Uri input, String name, boolean hq) {
-        if (current!=null && !current.done) return current;
-        Session s=new Session(input,name,hq);
+    static Session begin(Context ctx,Session s){
+        if(current!=null&&!current.done)return current;
+        Uri input=s.source;
         current=s;
         try {
             ctx.startForegroundService(new Intent(ctx,SeparationService.class).setData(input)
@@ -87,7 +100,8 @@ public final class SeparationService extends Service {
     private final Handler ui=new Handler(Looper.getMainLooper());
 
     private native long runNative(AssetManager mgr, int input, int rate, int channels, int vocal,
-                                  int music, boolean hq, boolean small) throws IOException;
+                                  int music,int id,boolean small,MobileModel mobile,boolean ultra,
+                                  int gpu,int overlap,int segment,int threads,boolean denoise,int start,int duration)throws IOException;
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -123,7 +137,7 @@ public final class SeparationService extends Service {
         Notification.Builder b=new Notification.Builder(this,CHANNEL)
                 .setSmallIcon(R.drawable.ic_notify).setContentIntent(open)
                 .setColor(0xff006B59).setOnlyAlertOnce(true)
-                .setContentTitle(complete ? (job.result!=null?"两条音轨已保存":"分离未完成")
+                .setContentTitle(complete ? (job.failure==null?"音轨已保存":"处理未完成")
                         : job.stage+"  "+job.percent+"%")
                 .setContentText(complete && job.failure!=null ? job.failure:job.name)
                 .setAutoCancel(complete).setOngoing(!complete);
@@ -148,92 +162,263 @@ public final class SeparationService extends Service {
         }
     }
 
-    // Called by engine.cpp between windows. No Java arrays cross the JNI boundary.
+    private int lo,hi;
+    private String action,backend;
     private boolean onFrames(long done,long total) {
         long now=SystemClock.elapsedRealtime();
-        if (done==0) modelStart=now;
-        if (done>0) job.remainingMs=(long)((now-modelStart)*((double)(total-done)/done));
-        progress(done==0?"正在加载模型":"正在分离音轨",9+(int)(89*done/total));
+        if(done==0) modelStart=now;
+        if(done>0)job.remainingMs=(long)((now-modelStart)*((double)(total-done)/done));
+        progress(done==0?"正在加载模型":action,lo+(int)((hi-lo)*done/total));
         return !job.cancel;
     }
-
-    private Uri createAudio(String fileName) throws IOException {
+    private void onGpu(boolean enabled){
+        String value=enabled?"GPU · Vulkan":"CPU";
+        if((action.equals("正在拆分和声")||action.equals("正在去混响"))&&!backend.equals(value))backend+=" + "+value;
+        else backend=value;
+        TrackPair.prefs(this).edit().putBoolean("gpuActive",enabled).apply();
+    }
+    private Uri createAudio(String name,int codec,List<Uri> pending)throws IOException {
         ContentValues v=new ContentValues();
-        v.put(MediaStore.Audio.Media.DISPLAY_NAME,fileName);
-        v.put(MediaStore.Audio.Media.MIME_TYPE,Build.VERSION.SDK_INT==29?"audio/x-wav":"audio/wav");
-        v.put(MediaStore.Audio.Media.RELATIVE_PATH,Environment.DIRECTORY_MUSIC+"/UVR/");
+        v.put(MediaStore.Audio.Media.DISPLAY_NAME,name+"."+Options.EXT[codec]);
+        v.put(MediaStore.Audio.Media.MIME_TYPE,Build.VERSION.SDK_INT==29&&codec==1?"audio/x-wav":Options.MIME[codec]);
+        v.put(MediaStore.Audio.Media.RELATIVE_PATH,job.opt.path+"/");
         v.put(MediaStore.Audio.Media.IS_PENDING,1);
-        Uri u=getContentResolver().insert(MediaStore.Audio.Media.getContentUri(
-                MediaStore.VOLUME_EXTERNAL_PRIMARY),v);
-        if (u==null) throw new IOException("无法在 Music/UVR 中创建文件");
+        Uri u=getContentResolver().insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),v);
+        if(u==null)throw new IOException("无法创建文件，请检查存储空间");
+        TrackPair.prefs(this).edit().putString("pending-"+pending.size(),u.toString()).commit();
+        pending.add(u);
         return u;
     }
-
-    private void publish(Uri u) throws IOException {
-        ContentValues values=new ContentValues();
-        values.put(MediaStore.Audio.Media.IS_PENDING,0);
-        if (getContentResolver().update(u,values,null,null)!=1)
-            throw new IOException("无法完成音频保存");
+    private File cache(String name){return new File(getCacheDir(),"uvr-"+name);}
+    private static ParcelFileDescriptor writer(File f)throws IOException {
+        return f==null?null:ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_CREATE|
+                ParcelFileDescriptor.MODE_WRITE_ONLY|ParcelFileDescriptor.MODE_TRUNCATE);
     }
-    private void discard(Uri u) {
-        if (u!=null) try { getContentResolver().delete(u,null,null); }
-        catch (RuntimeException ignored) {}
+    private long split(File src,int rate,int channels,File voice,File music,int id,boolean small)throws IOException{
+        Options opt=job.opt;
+        boolean kara=id==5,mobile=id>=2&&id<=4;
+        int gpu=mobile||small?0:opt.gpu;
+        SharedPreferences prefs=TrackPair.prefs(this);
+        if(gpu!=0 && prefs.getBoolean("gpuCrash",false)){
+            gpu=0;prefs.edit().putInt("gpu",0).remove("gpuCrash").apply();
+        }
+        if(!kara&&id!=8)backend=id==4?"NPU · Hexagon":"CPU";
+        action=kara?"正在拆分和声":id==8?"正在去混响":"正在分离音轨";
+        if(gpu!=0)prefs.edit().putBoolean("gpuCrash",true).commit();
+        if(id==4)prefs.edit().putBoolean("npuCrash",true).commit();
+        try(ParcelFileDescriptor in=ParcelFileDescriptor.open(src,ParcelFileDescriptor.MODE_READ_ONLY);
+            ParcelFileDescriptor v=writer(voice); ParcelFileDescriptor m=writer(music);
+            MobileModel engine=mobile?new MobileModel(this,id,opt.threads):null){
+            return runNative(getAssets(),in.getFd(),rate,channels,v==null?-1:v.getFd(),m==null?-1:m.getFd(),
+                    id,small,engine,id==3||id==4,gpu,opt.overlap,
+                    opt.segment,opt.threads,opt.denoise,0,0);
+        } finally {
+            if(gpu!=0||id==4)prefs.edit().remove("gpuCrash").remove("npuCrash").commit();
+        }
     }
-
-    private void process() {
-        Uri vocal=null, music=null;
-        File pcm=new File(getCacheDir(),"decode.pcm");
-        PowerManager.WakeLock lock=null;
-        try {
-            lock=getSystemService(PowerManager.class).newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK,"uvr:separate");
-            lock.acquire(6L * 3600 * 1000);
-            System.loadLibrary("uvr");
-            job.check();
-            Decoder.Info info=Decoder.decode(this,job.source,pcm,(pos,duration)->{
+    private static void clean(Context c){
+        File[] files=c.getCacheDir().listFiles();
+        if(files!=null)for(File f:files)if(f.getName().startsWith("uvr-")||f.getName().equals("decode.pcm"))f.delete();
+    }
+    // Independent encoders can run on two cores while one worker owns the model.
+    // If a device has only one codec instance retry its second stream sequentially.
+    private static final ExecutorService ENCODERS=Executors.newFixedThreadPool(2);
+    private long exportStart;
+    private final class ExportTask implements Callable<Long>{
+        final File src; final Uri uri; final int codec,index;
+        final int[] completed;
+        ExportTask(File src,Uri uri,int codec,int index,int[] completed){
+            this.src=src;this.uri=uri;this.codec=codec;this.index=index;this.completed=completed;
+        }
+        @Override public Long call()throws IOException{
+            String title=codec==1?"正在保存 WAV":"正在转码 "+Options.EXT[codec].toUpperCase(Locale.ROOT);
+            Exporter.Progress cb=(done,total)->{
                 job.check();
-                progress("正在解码",duration>0?(int)Math.min(8,1+7*pos/duration):1);
-            });
-            job.check();
-            long needed=(long)(pcm.length()/(2.0*info.channels)*44100/info.rate)*8;
-            if (Environment.getExternalStorageDirectory().getUsableSpace()<needed+8*1048576)
-                throw new IOException("保存两条音轨需要约 "+(needed/1048576+9)+" MB 可用空间");
-            String name=job.name.replaceFirst("\\.[^.]{1,10}$","")
-                    .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_").trim();
-            if (name.isEmpty()) name="音频";
-            if (name.codePointCount(0,name.length())>54)
-                name=name.substring(0,name.offsetByCodePoints(0,54));
-            // Android 10 may disambiguate duplicates as "file.wav (1)", making
-            // them unrecognisable to audio players. Give the pair a shared ID.
-            if (Build.VERSION.SDK_INT==29)
-                name+=new java.text.SimpleDateFormat(" yyyyMMdd-HHmmss-SSS",Locale.US)
-                        .format(new java.util.Date());
-            vocal=createAudio(name+" (人声).wav");
-            TrackPair.prefs(this).edit().putString("pending-v",vocal.toString()).commit();
-            music=createAudio(name+" (伴奏).wav");
-            TrackPair.prefs(this).edit().putString("pending-m",music.toString()).commit();
-            long frames;
-            ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
-            getSystemService(ActivityManager.class).getMemoryInfo(mem);
-            boolean small=mem.lowMemory || mem.availMem<1100L*1048576 || mem.totalMem<3000L*1048576;
-            try (ParcelFileDescriptor in=ParcelFileDescriptor.open(pcm,ParcelFileDescriptor.MODE_READ_ONLY);
-                 ParcelFileDescriptor v=getContentResolver().openFileDescriptor(vocal,"w");
-                 ParcelFileDescriptor m=getContentResolver().openFileDescriptor(music,"w")) {
-                if (v==null || m==null) throw new IOException("无法打开输出文件");
-                frames=runNative(getAssets(),in.getFd(),info.rate,info.channels,v.getFd(),m.getFd(),job.hq,small);
+                int pct=(int)(100*done/Math.max(1,total));
+                synchronized(completed){
+                    if(pct<=completed[index])return;
+                    completed[index]=pct;
+                    int sum=0;for(int v:completed)sum+=v;
+                    if(sum>1) job.remainingMs=(SystemClock.elapsedRealtime()-exportStart)*(100*completed.length-sum)/sum;
+                    progress(title,hi+(99-hi)*sum/(100*completed.length));
+                }
+            };
+            try(ParcelFileDescriptor dest=getContentResolver().openFileDescriptor(uri,"rwt")){
+                if(dest==null)throw new IOException("无法打开输出文件");
+                if(codec==1)Exporter.copy(src,dest.getFileDescriptor(),cb);
+                else Exporter.encode(src,dest.getFileDescriptor(),job.opt,cb);
+                long size=dest.getStatSize();
+                if(size<=0)throw new IOException("输出为空，请检查可用空间");
+                return size;
             }
-            job.finishing=true;
-            job.check();
-            if (frames<=0) throw new IOException("未能生成有效音轨");
-            progress("正在保存",99);
-            publish(vocal);
-            publish(music);
-            job.result=new TrackPair(job.name,vocal,music,job.hq,frames*1000/44100,
-                    SystemClock.elapsedRealtime()-job.start,System.currentTimeMillis());
-            job.result.save(this);
-            job.percent=100;
-            Log.i("UVR",String.format(Locale.US,"Complete %s audio=%d ms total=%d ms",
-                    job.hq?"hq":"quick",job.result.duration,job.result.elapsed));
+        }
+    }
+    private void one()throws Exception{
+        List<Uri> pending=new ArrayList<>();
+        Options o=job.opt;
+        long begin=SystemClock.elapsedRealtime();
+        job.bytes=0;job.remainingMs=0;job.percent=0;
+        try{
+            String name=job.name.replaceFirst("\\.[^.]{1,10}$","").replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_").trim();
+            if(name.isEmpty())name="音频";
+            if(name.codePointCount(0,name.length())>50)name=name.substring(0,name.offsetByCodePoints(0,50));
+            if(Build.VERSION.SDK_INT==29||o.stamp)name+=new java.text.SimpleDateFormat(" yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
+            if(job.seconds>0)name+=" (试听 "+job.startSec+"s)";
+            File[] files;String[] labels;String mode=Options.NAMES[o.model];
+            long frames;
+            if(job.old!=null){
+                TrackPair old=job.old;
+                Uri[] list=old.backup.length>0?old.backup:old.tracks;
+                boolean mix=job.gain!=null;
+                mode=mix?"混音":"转码";
+                backend="本机";
+                File[] raw=new File[list.length];files=new File[mix?1:list.length];
+                labels=mix?new String[]{"混音"}:old.labels;
+                for(int i=0;i<raw.length;i++){
+                    raw[i]=cache("raw"+i);
+                    int index=i;
+                    Decoder.Info info=Decoder.decode(this,list[i],raw[i],(pos,total)->{
+                        job.check();progress("正在读取音轨",(index*50+(int)Math.min(50,pos*50/Math.max(1,total)))/list.length);
+                    });
+                    if(info.channels!=2||info.rate!=44100)throw new IOException("仅支持本应用导出的双声道音轨");
+                }
+                for(int i=0;i<files.length;i++){
+                    files[i]=cache("mix"+i);
+                    Exporter.mix(mix?raw:new File[]{raw[i]},mix?job.gain:new int[]{100},files[i],(p,t)->{
+                        job.check();progress("正在处理音量",50+(int)(p*15/t));
+                    });
+                }
+                for(File f:raw)f.delete();
+                frames=(files[0].length()-44)/4;
+                hi=65;
+            }else{
+                File pcm=cache("source");
+                Decoder.Info info=Decoder.decode(this,job.source,pcm,(pos,total)->{
+                    job.check();progress("正在解码",total>0?(int)Math.min(7,1+6*pos/total):1);
+                },job.startSec,job.seconds);
+                job.check();
+                long samples=(long)(pcm.length()/(2.*info.channels)*44100/info.rate);
+                if(job.seconds>0)samples=Math.min(samples,44100L*job.seconds);
+                long bytes=samples*4*(o.count()+(o.output==3?1:0)+(o.ensemble?3:1)+(o.dereverb?1:0)+(o.keep?o.count():0));
+                if(getCacheDir().getUsableSpace()<bytes+16777216)
+                    throw new IOException("处理和保存还需约 "+(bytes/1000000+17)+" MB 临时空间");
+                ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
+                getSystemService(ActivityManager.class).getMemoryInfo(mem);
+                boolean small=mem.lowMemory||mem.availMem<1100L*1048576||mem.totalMem<3000L*1048576;
+                File v=o.output==2?null:cache("voice"),m=o.output==1?null:cache("music");
+                int end=o.codec==1?93:79;
+                lo=8;hi=8+(end-8)/(1+(o.output==3?1:0)+(o.ensemble?1:0)+(o.dereverb?1:0));
+                try {
+                    int selected=o.model;
+                    if((selected==2||selected==3)&&!MobileModel.compatible()){
+                        selected=0;mode="快速（兼容模式）";
+                    }
+                    frames=split(pcm,info.rate,info.channels,v,m,selected,small);
+                    if(selected==4)TrackPair.prefs(this).edit().putString("npuStatus","上次已启用 Hexagon NPU").apply();
+                }catch(Exception | LinkageError ex){
+                    job.check();
+                    if(o.model!=4)throw ex;
+                    Log.w("UVR","NPU failed, retrying on CPU",ex);
+                    TrackPair.prefs(this).edit().putString("npuStatus","上次未能启用 NPU，已自动转 CPU").apply();
+                    int alt=MobileModel.compatible()?3:0;
+                    mode=Options.NAMES[alt]+"（回退）";
+                    frames=split(pcm,info.rate,info.channels,v,m,alt,small);
+                }
+                job.check();
+                if(o.ensemble){
+                    lo=hi;hi=lo+(end-lo)/(1+(o.output==3?1:0)+(o.dereverb?1:0));
+                    String mainBackend=backend;
+                    File av=v==null?null:cache("aux-v"),am=m==null?null:cache("aux-m");
+                    int aux=mode.startsWith(Options.NAMES[0])?1:0;
+                    long check=split(pcm,info.rate,info.channels,av,am,aux,small);
+                    if(frames!=check)throw new IOException("辅助模型长度不匹配");
+                    if(!mainBackend.equals(backend))backend=mainBackend+" + "+backend;
+                    for(File[] pair:new File[][]{{v,av},{m,am}}){
+                        if(pair[0]==null)continue;
+                        File blend=cache("blend");
+                        Exporter.mix(pair,new int[]{75,25},blend,(p,t)->{job.check();progress("正在融合音轨",hi);},true);
+                        if(!blend.renameTo(pair[0]))throw new IOException("无法写入融合音轨");
+                        pair[1].delete();
+                    }
+                    mode+=" · 融合";
+                }
+                job.check();pcm.delete();
+                if(o.dereverb){
+                    lo=hi;hi=o.output==3?lo+(end-lo)/2:end;
+                    File dry=cache("dry");
+                    long clean=split(v,44100,2,dry,null,8,small);
+                    job.check();
+                    if(clean!=frames)throw new IOException("去混响音轨长度不匹配");
+                    v.delete();v=dry;mode+=" · 去混响";
+                }
+                if(o.output==3){
+                    File lead=cache("lead"),back=cache("back");
+                    lo=hi;hi=end;
+                    long extra=split(v,44100,2,lead,back,5,small);
+                    job.check();v.delete();
+                    if(extra!=frames)throw new IOException("三轨长度不匹配");
+                    labels=new String[]{"主唱","和声","伴奏"};files=new File[]{lead,back,m};
+                }else if(o.output==0){
+                    labels=new String[]{"人声","伴奏"};files=new File[]{v,m};
+                }else{
+                    labels=new String[]{o.output==1?"人声":"伴奏"};files=new File[]{o.output==1?v:m};
+                }
+            }
+            if(frames<=0)throw new IOException("未生成有效音轨");
+            job.remainingMs=0;
+            Uri[] tracks=new Uri[files.length],backup=new Uri[o.keep?files.length:0];
+            List<ExportTask> tasks=new ArrayList<>();
+            int[] completed=new int[tracks.length+backup.length];
+            for(int i=0;i<files.length;i++){
+                job.check();
+                String file=name+" ("+labels[i]+")";
+                if(o.normalize)Exporter.normalize(files[i],(p,t)->{job.check();progress("正在平衡音量",hi);});
+                tracks[i]=createAudio(file,o.codec,pending);
+                tasks.add(new ExportTask(files[i],tracks[i],o.codec,i,completed));
+            }
+            if(o.keep)for(int i=0;i<files.length;i++){
+                backup[i]=createAudio(name+" ("+labels[i]+")",1,pending);
+                tasks.add(new ExportTask(files[i],backup[i],1,i+files.length,completed));
+            }
+            exportStart=SystemClock.elapsedRealtime();
+            List<Future<Long>> results=ENCODERS.invokeAll(tasks);
+            for(int i=0;i<results.size();i++){
+                job.check();
+                try{job.bytes+=results.get(i).get();}
+                catch(ExecutionException e){
+                    if(e.getCause() instanceof OutOfMemoryError)throw (OutOfMemoryError)e.getCause();
+                    job.bytes+=tasks.get(i).call();
+                }
+            }
+            job.finishing=true;job.check();
+            ContentValues published=new ContentValues();published.put(MediaStore.Audio.Media.IS_PENDING,0);
+            for(Uri u:pending)if(getContentResolver().update(u,published,null,null)!=1)throw new IOException("音频保存失败");
+            TrackPair result=new TrackPair(job.name,mode,o.type(),o.path,backend,labels,tracks,backup,frames*1000/44100,
+                    SystemClock.elapsedRealtime()-begin,System.currentTimeMillis(),job.bytes,job.seconds==0?-1:job.startSec);
+            result.save(this);job.result=result;pending.clear();job.percent=100;
+            Log.i("UVR","Complete "+mode+" "+backend+" audio="+result.duration+" ms total="+result.elapsed+" ms bytes="+result.bytes);
+        }finally{
+            for(Uri u:pending)try{getContentResolver().delete(u,null,null);}catch(RuntimeException ignored){}
+            SharedPreferences.Editor edit=TrackPair.prefs(this).edit();
+            for(int i=0;i<6;i++)edit.remove("pending-"+i);
+            edit.apply();clean(this);
+        }
+    }
+    private void process(){
+        PowerManager.WakeLock lock=null;
+        try{
+            lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"uvr:separate");
+            lock.acquire(6L*3600*1000);
+            System.loadLibrary("uvr");
+            for(int i=0;i<job.sources.length;i++){
+                job.finishing=false;job.check();job.index=i;
+                job.source=job.sources[i];job.name=job.names[i];
+                one();
+            }
+            if(TrackPair.prefs(this).getBoolean("vibrate",false)){
+                try {getSystemService(Vibrator.class).vibrate(VibrationEffect.createOneShot(100,VibrationEffect.DEFAULT_AMPLITUDE));}
+                catch(RuntimeException ignored){}
+            }
         } catch (Exception | LinkageError | OutOfMemoryError e) {
             if (!job.cancel) {
                 Log.e("UVR","Separation failed",e);
@@ -245,9 +430,6 @@ public final class SeparationService extends Service {
                 else job.failure="无法处理此文件，请检查音频格式和可用空间";
             }
         } finally {
-            if (job.result==null) { discard(vocal); discard(music); }
-            TrackPair.prefs(this).edit().remove("pending-v").remove("pending-m").apply();
-            if (pcm.exists() && !pcm.delete()) Log.w("UVR","Couldn't remove temporary PCM");
             if (lock!=null && lock.isHeld()) lock.release();
             ui.post(()->{
                 stopForeground(STOP_FOREGROUND_REMOVE);

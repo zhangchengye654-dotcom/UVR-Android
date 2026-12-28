@@ -9,13 +9,31 @@ import android.view.*;
 import android.widget.*;
 
 final class Ui {
-    static final int INK=0xff132F2C, BRAND=0xff103D3A, GREEN=0xff006C59, WHITE=Color.WHITE,
+    static int INK=0xff132F2C, BRAND=0xff103D3A, GREEN=0xff006C59, WHITE=Color.WHITE,
             PAPER=0xffF5F7F5, MUTE=0xff60736F, SUBTLE=0xffBED9D2,
             LINE=0xffDCE5E0, PALE=0xffDFF5EC, MINT=Artwork.MINT, PEACH=Artwork.PEACH;
     static final int W=ViewGroup.LayoutParams.WRAP_CONTENT, F=ViewGroup.LayoutParams.MATCH_PARENT;
     private final Context ctx;
     final float density;
-    Ui(Context ctx) { this.ctx=ctx; density=ctx.getResources().getDisplayMetrics().density; }
+    static int CARD, ON, FILL;
+    static boolean dark;
+    Ui(Context ctx) {
+        this.ctx=ctx;density=ctx.getResources().getDisplayMetrics().density;
+        android.content.SharedPreferences p=TrackPair.prefs(ctx);
+        int theme=p.getInt("theme",0);
+        dark=theme==2 || (theme==0&&(ctx.getResources().getConfiguration().uiMode&48)==32);
+        boolean blue=p.getInt("accent",0)==1;
+        INK=dark?0xffE9F4F1:0xff132F2C;
+        MUTE=dark?0xffAFBFBA:0xff586F69;
+        LINE=dark?0xff334841:0xffDCE5E0;
+        PAPER=dark?0xff101B1A:0xffF5F7F5;
+        CARD=dark?0xff1A2927:WHITE;
+        PALE=dark?(blue?0xff243E59:0xff204137):(blue?0xffE2F0FF:0xffDFF5EC);
+        GREEN=dark?(blue?0xff9CCEFF:0xff90F2CD):(blue?0xff215AA4:0xff006C59);
+        FILL=blue?0xff215AA4:0xff006C59;
+        ON=WHITE;BRAND=blue?0xff102E56:0xff103D3A;
+        MINT=blue?0xffADD9FF:Artwork.MINT;
+    }
     int dp(float n) { return Math.round(n*density); }
     private int dim(int n) { return n<0?n:dp(n); }
     void pad(View v,int x,int y) { v.setPadding(dp(x),dp(y),dp(x),dp(y)); }
@@ -95,7 +113,7 @@ final class Ui {
         b.setGravity(Gravity.CENTER);
         b.setMinimumHeight(dp(54));
         pad(b,12,11);
-        b.setBackground(bg(fill,16,fill==WHITE?LINE:0));
+        b.setBackground(bg(fill,16,fill==CARD?LINE:0));
         if (symbol!=null) {
             add(b,icon(symbol,tint),21,21,0);
             gap(b,7);
@@ -107,14 +125,14 @@ final class Ui {
     LinearLayout hero(LinearLayout body) {
         LinearLayout hero=add(body,column(),12);
         GradientDrawable shade=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff103B3B,0xff134B43,0xff0D3836});
+                BRAND==0xff103D3A?new int[]{0xff103B3B,0xff134B43,0xff0D3836}:new int[]{0xff102E56,0xff1B436D,0xff102E56});
         shade.setCornerRadius(dp(26));
         hero.setBackground(shade);
         return hero;
     }
     LinearLayout white(LinearLayout body,int margin) {
         LinearLayout box=add(body,column(),margin);
-        box.setBackground(bg(WHITE,19,LINE));
+        box.setBackground(bg(CARD,19,LINE));
         return box;
     }
     TextView section(LinearLayout body,String s) {

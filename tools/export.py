@@ -1,4 +1,4 @@
-"""Export the two known UVR v5.6 MDX networks to ncnn, with dynamic time."""
+"""Export known UVR MDX-Net MDX networks to ncnn, with dynamic time."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -15,7 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'app/src/main/assets'
 URL = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/'
 MODELS = {
+    'hq5': ('UVR-MDX-NET-Inst_HQ_5.onnx', '811cb24095d865763752310848b7ec86aeede0626cb05749ab35350e46897000'),
+    'vocft': ('UVR-MDX-NET-Voc_FT.onnx', '534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111'),
+    'reverb': ('Reverb_HQ_By_FoxJoy.onnx', '233bb5c6aaa365e568659a0a81211746fa881f8f47f82d9e864fce1f7692db80'),
     'quick': ('UVR_MDXNET_1_9703.onnx', '229ad3bb96a037e89d8ed86732d6d3675856e6a07c3e3f02896eac01ec7ee4be'),
+    'kara': ('UVR_MDXNET_KARA.onnx', 'e3167c87333a48548413e972a286bf40bf5694001d2853861eb1435953f02d63'),
     'hq': ('UVR-MDX-NET-Inst_HQ_3.onnx', '317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc')
 }
 
@@ -137,7 +141,9 @@ def export(mode, path):
     ASSETS.mkdir(parents=True, exist_ok=True)
     param = f'7767517\n{len(layers)} {blobs}\n' + '\n'.join(layers) + '\n'
     (ASSETS / (mode+'.param')).write_bytes(param.encode('ascii'))
-    (ASSETS / (mode+'.bin')).write_bytes(buf.getvalue())
+    dest = ASSETS if mode in ('quick','hq') else ROOT / 'build/offline'
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / (mode+'.bin')).write_bytes(buf.getvalue())
     print(mode, len(layers), 'layers,', len(buf.getvalue()), 'bytes')
 
 

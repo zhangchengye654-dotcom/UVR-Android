@@ -3,6 +3,10 @@
 #include <android/log.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#ifdef __aarch64__
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -12,6 +16,9 @@
 #include <stdexcept>
 #include <vector>
 #include "net.h"
+#include "gpu.h"
+#include <chrono>
+#include <string>
 #include "cpu.h"
 #include "kissfft/kiss_fftr.h"
 
@@ -20,7 +27,7 @@ using std::vector;
 using std::min;
 using std::max;
 using std::runtime_error;
-constexpr int rate = 44100, fft = 6144, trim = fft / 2, hop = 1024;
+constexpr int rate = 44100, hop = 1024;
 constexpr double pi = 3.14159265358979323846;
 
 void writeFull(int fd, const void* data, size_t size) {
@@ -51,18 +58,20 @@ void wavHeader(int fd, int64_t frames) {
 class Audio {
     static constexpr int phases = 1024, taps = 48, half = taps/2;
     int fd, sr, channels;
-    int64_t sourceFrames;
+    int64_t sourceFrames, offsetBytes;
     vector<float> filter;
     vector<int16_t> pcm;
 
 public:
     int64_t frames;
-    Audio(int file, int hz, int ch) : fd(file), sr(hz), channels(ch) {
+    Audio(int file, int hz, int ch, bool wav, int startSec, int durationSec) : fd(file), sr(hz), channels(ch) {
         struct stat st{};
         if ((ch != 1 && ch != 2) || sr < 4000 || sr > 384000 ||
             fstat(fd, &st) || st.st_size < 2*ch)
             throw runtime_error("无法读取解码后的音频");
-        sourceFrames = st.st_size / (2*ch);
+        offsetBytes = (wav ? 44 : 0) + int64_t(startSec)*sr*ch*2;
+        sourceFrames = (st.st_size-offsetBytes) / (2*ch);
+        if (durationSec>0) sourceFrames=min(sourceFrames,int64_t(durationSec)*sr);
         frames = (sourceFrames*rate + sr/2) / sr;
         if (frames <= 0 || frames > (UINT32_MAX - 36LL) / 4)
             throw runtime_error("时长超出 WAV 格式限制，请先剪短音频");
@@ -94,7 +103,7 @@ public:
         const int64_t last = min(sourceFrames, right);
         pcm.assign(size_t(right-left)*channels, 0);
         size_t bytes = (last-first)*channels*2;
-        off_t offset = first*channels*2;
+        off_t offset = offsetBytes+first*channels*2;
         auto p = reinterpret_cast<char*>(pcm.data() + (first-left)*channels);
         while (bytes) {
             ssize_t n = pread(fd, p, bytes, offset);
@@ -127,15 +136,22 @@ public:
 };
 
 class Fourier {
+    const int fft,trim;
     using Plan = std::unique_ptr<kiss_fftr_state, decltype(&free)>;
     Plan forward{kiss_fftr_alloc(fft,0,nullptr,nullptr),free};
     Plan inverse{kiss_fftr_alloc(fft,1,nullptr,nullptr),free};
-    vector<float> window, time;
+    vector<float> window, time, synthesis;
     vector<kiss_fft_cpx> freq;
 public:
-    Fourier() : window(fft), time(fft), freq(trim+1) {
+    explicit Fourier(int n) : fft(n), trim(n/2), window(fft), time(fft), freq(trim+1) {
         if (!forward || !inverse) throw std::bad_alloc();
         for (int i=0; i<fft; ++i) window[i] = float(.5-.5*cos(2*pi*i/fft));
+        // Voc FT uses a non-integral number of 1024-sample hops per window.
+        // Precompute per-phase Hann normalization for all supported FFT sizes.
+        vector<double> norm(hop);
+        for(int j=0;j<fft;++j) norm[j%hop]+=double(window[j])*window[j];
+        synthesis.resize(fft);
+        for(int j=0;j<fft;++j) synthesis[j]=float(window[j]/(fft*norm[j%hop]));
     }
     ncnn::Mat analyze(const vector<float>& mix, int steps, int bins) {
         ncnn::Mat x(bins, steps, 4);
@@ -164,9 +180,6 @@ public:
     void synthesize(const ncnn::Mat& x, int valid, float compensate, vector<float>& out) {
         out.assign(2*valid,0.f);
         std::fill(freq.begin()+x.w, freq.end(), kiss_fft_cpx{});
-        // The retained samples have all six Hann overlaps. Sum of squared
-        // periodic Hann windows is 6 * 3/8; KISS's inverse is unnormalised.
-        const float scale = compensate/(fft*2.25f);
         for (int c=0; c<2; ++c) {
             for (int t=0; t<x.h; ++t) {
                 const float* re = x.channel(2*c).row(t);
@@ -175,7 +188,7 @@ public:
                 kiss_fftri(inverse.get(),freq.data(),time.data());
                 const int offset = t*hop-fft;
                 for (int j=max(0,-offset); j<min(fft,valid-offset); ++j)
-                    out[(j+offset)*2+c] += time[j]*window[j]*scale;
+                    out[(j+offset)*2+c] += time[j]*synthesis[j]*compensate;
             }
         }
     }
@@ -185,12 +198,24 @@ struct Inference {
     ncnn::UnlockedPoolAllocator blobs;
     ncnn::PoolAllocator workspace;
     ncnn::Net net;
-    Inference(AAssetManager* assets, bool hq, bool half, int threads) {
+    Inference(AAssetManager* assets, int id, bool half, int threads, bool gpu) {
+        if (gpu) {
+            static const bool available=ncnn::create_gpu_instance()==0 && ncnn::get_gpu_count()>0
+                    && ncnn::get_default_gpu_index()>=0 && ncnn::get_gpu_info().type()<2
+                    && !strstr(ncnn::get_gpu_info().device_name(),"SwiftShader")
+                    && !strstr(ncnn::get_gpu_info().device_name(),"llvmpipe");
+            if(!available) throw runtime_error("此设备不支持 Vulkan");
+        }
         auto& opt = net.opt;
         opt.num_threads = threads;
         opt.openmp_blocktime = 0;
         opt.use_fp16_packed = opt.use_fp16_storage = opt.use_fp16_arithmetic = half;
         opt.use_bf16_storage = false;
+        opt.use_vulkan_compute = gpu;
+        if(gpu) {
+            opt.use_fp16_packed=opt.use_fp16_storage=true;
+            opt.use_fp16_arithmetic=false;
+        }
         opt.use_winograd63_convolution = false;
         opt.blob_allocator = &blobs;
         opt.workspace_allocator = &workspace;
@@ -198,8 +223,8 @@ struct Inference {
         // separate allocations for every feature-map size.
         blobs.set_size_compare_ratio(0.f);
         workspace.set_size_compare_ratio(0.f);
-        if (net.load_param(assets,hq ? "hq.param":"quick.param") ||
-            net.load_model(assets,hq ? "hq.bin":"quick.bin"))
+        const std::string name=id==1?"hq":id==5?"kara":id==6?"hq5":id==7?"vocft":id==8?"reverb":"quick";
+        if(net.load_param(assets,(name+".param").c_str()) || net.load_model(assets,(name+".bin").c_str()))
             throw runtime_error("模型加载失败，请检查安装包或可用内存");
     }
     ncnn::Mat run(const ncnn::Mat& input) {
@@ -216,91 +241,149 @@ int16_t toShort(float x) {
     return int16_t(lrintf(std::clamp(x*32768.f, -32768.f, 32767.f)));
 }
 
-int64_t separate(JNIEnv* env, jobject job, AAssetManager* assets, int input, int sr,
-                 int ch, int vocals, int music, bool hq, bool small) {
-    jmethodID progress = env->GetMethodID(env->GetObjectClass(job),"onFrames","(JJ)Z");
-    if (!progress || !assets) throw runtime_error("初始化失败");
-    Audio audio(input,sr,ch);
-    auto notify = [&](int64_t done) {
-        jboolean result=env->CallBooleanMethod(job,progress,jlong(done),jlong(audio.frames));
-        return !env->ExceptionCheck() && result;
+#include "mobile.h"
+
+int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,int ch,
+                 int vocals,int music,int id,bool small,jobject mobile,bool ultra,
+                 int gpuMode,int blend,int segment,int threads,bool denoise,int start,int duration) {
+    jmethodID progress=env->GetMethodID(env->GetObjectClass(job),"onFrames","(JJ)Z");
+    jmethodID backend=env->GetMethodID(env->GetObjectClass(job),"onGpu","(Z)V");
+    if(!progress || !backend || !assets) throw runtime_error("初始化失败");
+    const bool hq=id==1||id>=6, residualVocal=id==1||id==6||id==8;
+    const int fft=id==6?5120:id==7?7680:6144, trim=fft/2;
+    const float compensation=id==1?1.022f:id==5||id==8?1.035f:id==6?1.01f:id==7?1.021f:1.03f;
+    Audio audio(input,sr,ch,id==5||id==8,start,duration);
+    auto notify=[&](int64_t done) {
+        return env->CallBooleanMethod(job,progress,jlong(done),jlong(audio.frames)) && !env->ExceptionCheck();
     };
-    if (!notify(0)) return 0;
-    wavHeader(vocals,audio.frames);
-    wavHeader(music,audio.frames);
-    const int bins = hq ? 3072:2048;
-    const int maxSteps = small ? (hq ? 64:96) : (hq ? 96:128);
-    const int overlap = small ? (hq ? 12288:8192) : (hq ? 18432:10240);
-    const int threads = std::clamp(ncnn::get_big_cpu_count(), 2, 4);
-    bool half = false;
+    if(!notify(0)) return 0;
+    if(vocals>=0) wavHeader(vocals,audio.frames);
+    if(music>=0) wavHeader(music,audio.frames);
+    const int bins=id==6?2560:hq?3072:2048;
+    const int maxSteps=small ? (hq?64:96) : segment>0 ? std::clamp(segment,64,256) : (hq?96:128);
+    const int pad=mobile?0:trim;
+    threads=threads==0 ? std::clamp(ncnn::get_big_cpu_count(),2,4) : std::clamp(threads,1,6);
+    bool half=false;
 #ifdef __aarch64__
-    half = !hq && ncnn::cpu_support_arm_asimdhp();
+    half=!hq && ncnn::cpu_support_arm_asimdhp();
 #endif
-    auto model = std::make_unique<Inference>(assets,hq,half,threads);
-    Fourier fftPlan;
-    vector<float> mix, primary, tail;
-    vector<int16_t> v, m;
+    std::unique_ptr<MobileWindow> window;
+    std::unique_ptr<Inference> model;
+    if(mobile) window=std::make_unique<MobileWindow>(env,mobile,ultra);
+    auto load=[&](bool gpu) { return std::make_unique<Inference>(assets,id,!gpu && half,threads,gpu); };
+    bool gpu=false;
+    int overlap;
+    if(window) overlap=window->size()*(blend>0?blend:ultra?25:12)/100;
+    else if(blend>0) overlap=((maxSteps-1)*hop-2*trim)*blend/100;
+    else overlap=small ? (hq?12288:8192) : (hq?18432:10240);
+    Fourier plan(fft);
+    vector<float> mix,primary,tail;
+    vector<int16_t> v,m;
     int previousSteps=0;
     int64_t pos=0;
-    __android_log_print(ANDROID_LOG_INFO,"UVR","%s threads=%d half=%d maxSteps=%d",
-                        hq?"hq":"quick",threads,half,maxSteps);
-    while (pos<audio.frames) {
+    while(pos<audio.frames) {
         const auto remaining=audio.frames-pos;
         int needed=int((remaining+2*trim+hop-1)/hop)+1;
         int steps=std::clamp(((needed+31)/32)*32,64,maxSteps);
-        if (previousSteps && steps!=previousSteps) {
-            model->blobs.clear();
-            model->workspace.clear();
+        if(model && steps!=previousSteps) {
+            model->blobs.clear(); model->workspace.clear();
         }
         previousSteps=steps;
-        int length=(steps-1)*hop;
-        int valid=int(min<int64_t>(remaining,length-2*trim));
+        int length=window?window->size():(steps-1)*hop;
+        int valid=int(min<int64_t>(remaining,length-2*pad));
         int advance=valid==remaining ? valid:valid-overlap;
-        audio.readBlock(pos-trim,length,mix);
-        if (std::all_of(mix.begin(),mix.end(),[](float x){return x==0.f;})) {
+        if(advance<=0 || valid<int(tail.size()/2)) throw runtime_error("分段参数异常");
+        audio.readBlock(pos-pad,length,mix);
+        if(window) {
+            window->predict(mix,primary);
+            primary.resize(2*valid);
+        } else if(std::all_of(mix.begin(),mix.end(),[](float x){return x==0.f;})) {
             primary.assign(2*valid,0.f);
         } else {
-            auto x=fftPlan.analyze(mix,steps,bins);
-            for (;;) {
-                fftPlan.synthesize(model->run(x),valid,hq?1.022f:1.03f,primary);
-                if (std::all_of(primary.begin(),primary.end(),[](float y){return std::isfinite(y);})) break;
-                if (!half) throw runtime_error("推理返回无效数据，请检查音源");
-                half=false;
+            auto x=plan.analyze(mix,steps,bins);
+            auto evaluate=[&](vector<float>& dest){
+                auto predicted=model->run(x);
+                if(denoise) {
+                    auto neg=x.clone();
+                    if(neg.empty()) throw std::bad_alloc();
+                    for(int i=0;i<bins*steps*4;++i) ((float*)neg)[i]*=-1;
+                    auto inverted=model->run(neg);
+                    for(int i=0;i<bins*steps*4;++i)
+                        ((float*)predicted)[i]=.5f*(((float*)predicted)[i]-((float*)inverted)[i]);
+                }
+                plan.synthesize(predicted,valid,compensation,dest);
+                if(!std::all_of(dest.begin(),dest.end(),[](float y){return std::isfinite(y);}))
+                    throw runtime_error("推理返回无效数据，请切换模型");
+            };
+            // Check the first non-silent GPU window against the CPU before retaining
+            // this backend. Free one allocator before constructing the other.
+            if(!model && gpuMode!=0 && !small) {
+                using Clock=std::chrono::steady_clock;
+                model=load(false);
+                auto begin=Clock::now();
+                try { evaluate(primary); }
+                catch(const std::exception&) {
+                    half=false; model.reset(); model=load(false); evaluate(primary);
+                }
+                auto cpuTime=Clock::now()-begin;
                 model.reset();
-                model=std::make_unique<Inference>(assets,hq,false,threads);
+                if(!notify(pos)) return 0;
+                try {
+                    model=load(true);
+                    vector<float> test;
+                    begin=Clock::now(); evaluate(test);
+                    auto gpuTime=Clock::now()-begin;
+                    double power=1e-7,err=0;
+                    for(size_t i=0;i<test.size();++i) {
+                        double diff=test[i]-primary[i];
+                        err+=diff*diff; power+=primary[i]*primary[i];
+                    }
+                    gpu=err/power<.005 && (gpuMode==2 || gpuTime<cpuTime);
+                    __android_log_print(ANDROID_LOG_INFO,"UVR","Vulkan relative MSE %.7f, selected %d",err/power,gpu);
+                } catch(const std::exception&) { gpu=false; }
+                if(!gpu) { model.reset(); model=load(false); }
+                env->CallVoidMethod(job,backend,jboolean(gpu));
+            } else {
+                if(!model) model=load(false);
+                try { evaluate(primary); }
+                catch(const std::exception&) {
+                    if(!gpu && !half) throw;
+                    half=false; gpu=false; model.reset(); model=load(false);
+                    env->CallVoidMethod(job,backend,jboolean(false));
+                    evaluate(primary);
+                }
             }
         }
-        if (!tail.empty()) {
-            for (int i=0;i<overlap;++i) {
-                float f=float(.5-.5*cos(pi*(i+.5)/overlap));
-                for (int k=2*i;k<2*i+2;++k) primary[k]=tail[k]+f*(primary[k]-tail[k]);
-            }
+        for(int i=0;i<int(tail.size()/2);++i) {
+            float f=float(.5-.5*cos(pi*(i+.5)/overlap));
+            for(int k=2*i;k<2*i+2;++k) primary[k]=tail[k]+f*(primary[k]-tail[k]);
         }
         tail.assign(primary.begin()+2*advance,primary.end());
-        v.resize(2*advance);
-        m.resize(2*advance);
-        for (int i=0;i<advance*2;++i) {
-            float p=primary[i], residual=mix[2*trim+i]-p;
-            v[i]=toShort(hq?residual:p);
-            m[i]=toShort(hq?p:residual);
+        v.resize(2*advance); m.resize(2*advance);
+        for(int i=0;i<advance*2;++i) {
+            float p=primary[i],residual=mix[2*pad+i]-p;
+            v[i]=toShort(residualVocal?residual:p);
+            m[i]=toShort(residualVocal?p:residual);
         }
-        writeFull(vocals,v.data(),v.size()*2);
-        writeFull(music,m.data(),m.size()*2);
+        if(vocals>=0) writeFull(vocals,v.data(),v.size()*2);
+        if(music>=0) writeFull(music,m.data(),m.size()*2);
         pos+=advance;
-        if (!notify(pos)) return 0;
+        if(!notify(pos)) return 0;
     }
     return audio.frames;
 }
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env, jobject job, jobject mgr,
-        jint input, jint sr, jint ch, jint vocals, jint music, jboolean hq, jboolean small) {
+Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env,jobject job,jobject mgr,
+        jint input,jint sr,jint ch,jint vocals,jint music,jint id,jboolean small,
+        jobject mobile,jboolean ultra,jint gpu,jint overlap,jint segment,jint threads,
+        jboolean denoise,jint start,jint duration) {
     try {
-        // Android manages core scheduling; do not pin the OpenMP team.
-        static const int configured = setenv("KMP_AFFINITY","disabled",1);
+        static const int configured=setenv("KMP_AFFINITY","disabled",1);
         (void)configured;
-        return separate(env,job,AAssetManager_fromJava(env,mgr),input,sr,ch,vocals,music,hq,small);
+        return separate(env,job,AAssetManager_fromJava(env,mgr),input,sr,ch,vocals,music,id,small,
+            mobile,ultra,gpu,overlap,segment,threads,denoise,start,duration);
     } catch (const std::bad_alloc&) {
         env->ThrowNew(env->FindClass("java/io/IOException"),"可用内存不足，请关闭其他应用并使用快速模式");
     } catch (const std::exception& e) {
@@ -309,4 +392,13 @@ Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env, jobject job, jobjec
         env->ThrowNew(env->FindClass("java/io/IOException"),"分离失败，请重试");
     }
     return -1;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_uvr_mobile_MobileModel_compatible(JNIEnv*, jclass) {
+#ifdef __aarch64__
+    return (getauxval(AT_HWCAP)&HWCAP_ATOMICS)!=0;
+#else
+    return JNI_TRUE;
+#endif
 }

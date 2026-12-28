@@ -44,7 +44,7 @@ drmp3_bool32 tellBytes(void* opaque,drmp3_int64* cursor) {
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_app_uvr_mobile_Decoder_fastMp3(JNIEnv* env,jclass,jint fd,jlong start,jlong length,
-        jint output,jint rate,jint channels,jlong durationUs,jobject listener) {
+        jint output,jint rate,jint channels,jlong durationUs,jint clipStart,jint clipLength,jobject listener) {
     struct stat st{};
     if (fstat(fd,&st) || !S_ISREG(st.st_mode) || start<0 || start>=st.st_size) return JNI_FALSE;
     int64_t end=st.st_size-start;
@@ -60,12 +60,16 @@ Java_app_uvr_mobile_Decoder_fastMp3(JNIEnv* env,jclass,jint fd,jlong start,jlong
     auto cleanup=std::unique_ptr<drmp3,decltype(&drmp3_uninit)>(decoder.get(),drmp3_uninit);
     if (channels<1 || channels>2 || channels!=int(decoder->channels) ||
         rate!=int(decoder->sampleRate) || rate<8000) return JNI_FALSE;
+    const int64_t begin=int64_t(rate)*clipStart;
+    const int64_t limit=clipLength ? begin+int64_t(rate)*clipLength : INT64_MAX;
     int64_t total=0;
     for (;;) {
         auto n=drmp3_read_pcm_frames_s16(decoder.get(),frames,pcm.get());
         if (!n) break;
         auto buf=reinterpret_cast<char*>(pcm.get());
-        size_t bytes=n*channels*2;
+        auto skip=std::clamp<int64_t>(begin-total,0,n);
+        buf+=skip*channels*2;
+        size_t bytes=(std::min<int64_t>(n,limit-total)-skip)*channels*2;
         while (bytes) {
             ssize_t size=write(output,buf,bytes);
             if (size<0 && errno==EINTR) continue;
@@ -79,6 +83,7 @@ Java_app_uvr_mobile_Decoder_fastMp3(JNIEnv* env,jclass,jint fd,jlong start,jlong
         total+=n;
         env->CallVoidMethod(listener,callback,jlong(total*1000000/rate),durationUs);
         if (env->ExceptionCheck()) return JNI_FALSE;
+        if(total>=limit) break;
     }
-    return total>0 && !input.failed;
+    return total>begin && !input.failed;
 }
