@@ -2,9 +2,9 @@
 
 手机本地分离人声、伴奏，也可以分成主唱、和声、伴奏三轨。**模型和推理运行库全部内置**，首次启动即可断网分离。支持 Android 10 或更高版本的 64 位设备（arm64-v8a、x86_64）。
 
-**[下载 v2.1.0 安装包](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.1.0/UVR-Android-2.1.0-universal.apk)**　·　[发布说明和 SHA-256](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.1.0)
+**[下载 v2.1.1 安装包](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.1.1/UVR-Android-2.1.1-universal.apk)**　·　[发布说明和 SHA-256](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.1.1)
 
-安装包约 538 MB。已装旧版的用户可直接覆盖安装，保留原有记录。手机网络访问 GitHub 困难时，可在电脑上下载后用 USB 传到手机。后续可在「设置 → 软件更新」检查新版本。
+安装包约 538 MB。已装旧版的用户可直接覆盖安装，保留原有记录。手机网络访问 GitHub 困难时，可在电脑上下载后用 USB 传到手机。使用 Android 10 且已安装 v2.1.0 时，请先手动覆盖安装 v2.1.1 以修复签名读取问题。后续可在「设置 → 软件更新」检查新版本。
 
 <p>
   <img src="docs/home.png" width="30%" alt="选择音频">

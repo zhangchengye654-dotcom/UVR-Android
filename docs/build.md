@@ -71,8 +71,8 @@ UVR v5.6 提供了 [MDX 参数与分离方法](https://github.com/Anjok07/ultima
 3. 在已设置 UVR_STORE_PASS 的本地进程中用同一把 RSA 签名密钥和别名 uvr 生成签名清单。示例中的 notes.txt 是 UTF-8 纯文本更新说明。只更新公告时也要用相同版本的已发布 APK 重新签署清单。
 
 ```powershell
-& "$env:JAVA_HOME\bin\java.exe" tools/PublishFeed.java C:\keys\release.p12 2.1.0 build/UVR-Android-2.1.0-universal.apk notes.txt
+& "$env:JAVA_HOME\bin\java.exe" tools/PublishFeed.java C:\keys\release.p12 2.1.1 build/UVR-Android-2.1.1-universal.apk notes.txt
 ```
 
-4. 在 GitHub Release 草稿中上传 APK、对应的 .sha256 和 build/lame-3.100.tar.gz，核对大小与摘要。发布正式版本并设为 Latest。标签形如 v2.1.0。将签名后的 update.json 提交到 main，供备用线路读取。请勿提交密钥或密码。
+4. 在 GitHub Release 草稿中上传 APK、对应的 .sha256 和 build/lame-3.100.tar.gz，核对大小与摘要。发布正式版本并设为 Latest。标签形如 v2.1.1。将签名后的 update.json 提交到 main，供备用线路读取。请勿提交密钥或密码。
 5. 客户端并发检查 GitHub 最新正式版和配置的清单源，选择有效结果中的较高版本。清单以 SHA256withRSA 验证，数据含版本、字节数、SHA-256、更新说明及公告。下载地址根据固定仓库与版本生成。更新包根据 SHA-256、包名、版本名、递增版本代码和当前签名证书校验，经只读 ContentProvider 交给系统安装器。第三方缓存有延迟，发布后请测试直连和备用线路。

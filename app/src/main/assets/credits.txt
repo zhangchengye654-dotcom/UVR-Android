@@ -1,4 +1,4 @@
-UVR 分轨 2.1.0 · 独立 Android 实现
+UVR 分轨 2.1.1 · 独立 Android 实现
 
 基于 Ultimate Vocal Remover v5.6 的 MDX 推理方法。
 致谢 UVR、Anjok07 和项目贡献者，以及 KUIELab 与 Woosung Choi。
@@ -14,7 +14,7 @@ Standard (nvs-m-v1) 请遵守上游使用条件。Ultra (nvs-p-v5) 的 CPU、NPU
 https://creativecommons.org/licenses/by-nc-sa/4.0/
 训练来源和归属见assets/nvs-p-v5-training-data.csv 和 APK 内 assets/nvs-p-v5-NOTICE.txt。
 骁龙后端修改自 cwuom 的 GPL-3.0 实现 f957f88，并链接 ggml b13758 原生库。源代码及构建信息见
-https://github.com/zhangchengye654-dotcom/UVR-Android/tree/v2.1.0/app/src/main/cpp/npu
+https://github.com/zhangchengye654-dotcom/UVR-Android/tree/v2.1.1/app/src/main/cpp/npu
 https://github.com/ggml-org/llama.cpp/releases/tag/b13758
 https://github.com/cwuom/neri-vocal-separation/tree/main/npu
 APK 包含 NVS-GPL-3.0.txt、llama-mit.txt 与 Apache-2.0.txt。

@@ -1,4 +1,10 @@
-# v2.1.0 测试记录
+# v2.1.1 更新测试
+
+- v2.1.1 的 versionCode 为 4。分离和编码引擎与 v2.1.0 相同。该补丁修复 Android 10 读取安装包证书的问题，并在覆盖安装后重新检查版本。
+- Android 16 上验证了 GitHub 和 [备用线路](updates.png) 的版本识别与签名公告。断网时显示检查失败。备用线路是第三方服务，测试结果不保证各地网络可达。
+- 在 Android 10 的本地测试包中加入修复，通过备用线路下载 537,715,905 字节的 2.1.0 APK。校验文件摘要、包名、版本和签名，授权安装来源后自动打开[系统安装确认页](installer.png)。Android 10 的 [PackageManager](https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/core/java/android/content/pm/PackageManager.java) 需要额外传入 GET_SIGNATURES 才会采集归档证书，仍使用 SigningInfo 比较当前签名。
+
+## v2.1.0 分离测试
 
 在 Android 16 x86_64 模拟器（4 vCPU、4 GB）上清空测试应用数据，禁用 Wi-Fi 与移动数据，确认没有默认网络。使用合成测试信号，记录用于核对功能和文件大小，实际手机耗时和歌曲听感会有差异。
 
@@ -9,6 +15,7 @@
 | Voc FT → Reverb HQ → KARA | 生成主唱、和声、伴奏三个 M4A，均可完整解码 |
 | 骁龙不可用时的回退 | 在单独的 x86_64 测试构建中强制走 NPU 路径，独立进程缺少骁龙库，主进程自动用 Ultra CPU 完成导出 |
 
+- 通过 Android 11 模拟器的 ARM64 指令翻译层运行 Inst HQ 5，成功导出两条 M4A。仅验证可运行性，翻译层耗时不用于估算真机速度。
 - 数值对照使用 `tests/compare.py`，以原始 ONNX 输出为基准。Inst HQ 5、Voc FT、Reverb HQ 的相对 RMS 误差分别为 0.258%、0.243%、0.123%。前两者以 256 帧、后者以 512 帧比较，均通过 128 帧和 64 帧动态输入检查。此项验证权重转换精度，无法衡量歌曲分离效果。
 - 安装包采用与 1.0.0 相同的签名证书，versionCode 为 3，支持覆盖安装。暂未在 iQOO 16 或其他实体设备上验证 Hexagon 或 Vulkan 的可用性及速度。
 

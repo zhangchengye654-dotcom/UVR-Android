@@ -157,7 +157,7 @@ final class Studio {
         transfer();
         if(pkg!=null&&Downloads.active<0){
             boolean saved=pkg.exists(a);
-            ui.add(root,ui.button(saved?"安装更新":"下载更新 · "+(pkg.size/1000000)+" MB",null,FILL,WHITE,v->{
+            ui.add(root,ui.button(saved?"安装更新":(pkg.part(a).length()>0?"继续下载 · ":"下载更新 · ")+((pkg.size+999999)/1000000)+" MB",null,FILL,WHITE,v->{
                 if(saved)Updates.install(a);
                 else {Downloads.start(a,pkg,null);a.refresh();}
             }),14);

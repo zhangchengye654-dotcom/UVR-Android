@@ -16,7 +16,7 @@ import org.json.*;
 import static app.uvr.mobile.Catalog.*;
 
 final class Updates {
-    static final String VERSION="2.1.0";
+    static final String VERSION="2.1.1";
     static final long PERIOD=12*3600000L;
     static final int JOB=203;
     static final AtomicBoolean checking=new AtomicBoolean();
@@ -38,7 +38,7 @@ final class Updates {
             if(js.getPendingJob(JOB)==null)js.schedule(new JobInfo.Builder(JOB,new ComponentName(c,UpdateJob.class))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(PERIOD).setPersisted(true).build());
         }catch(RuntimeException ignored){}
-        if(System.currentTimeMillis()-p.getLong("checked",0)>PERIOD)check(c,false,null);
+        if(!VERSION.equals(p.getString("checkedVersion",""))||System.currentTimeMillis()-p.getLong("checked",0)>PERIOD)check(c,false,null);
     }
     static boolean newer(String v,String current){
         if(!v.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}"))return false;
@@ -143,7 +143,7 @@ final class Updates {
                     if(id.length()<=64&&body.length()<=280)edit.putString("bulletin",body).putString("bulletinId",id)
                         .putBoolean("compact",r.news.optBoolean("compactHome",false));
                 }
-                edit.putLong("checked",System.currentTimeMillis()).putString("checkedVia",via);
+                edit.putLong("checked",System.currentTimeMillis()).putString("checkedVersion",VERSION).putString("checkedVia",via);
                 if(newer(v,VERSION)){
                     edit.putString("next",v).putLong("size",r.size).putString("digest",r.hash)
                             .putString("changes",r.notes.substring(0,Math.min(1200,r.notes.length()))).apply();
@@ -181,11 +181,16 @@ final class Updates {
                     .setContentText(msg).setAutoCancel(true).setSmallIcon(R.drawable.ic_notify).setContentIntent(open).build());
         }catch(RuntimeException ignored){}
     }
+    @SuppressWarnings("deprecation")
     static void validate(Context c,Asset a)throws Exception{
         File f=a.file(c);
         Downloads.verify(a,f);
         PackageManager pm=c.getPackageManager();
-        PackageInfo signed=pm.getPackageArchiveInfo(f.getPath(),PackageManager.GET_SIGNING_CERTIFICATES);
+        // Android 10 PackageManager.getPackageArchiveInfo triggers certificate
+        // collection only with GET_SIGNATURES. Always compare SigningInfo.
+        int flags=PackageManager.GET_SIGNING_CERTIFICATES;
+        if(android.os.Build.VERSION.SDK_INT==29)flags|=PackageManager.GET_SIGNATURES;
+        PackageInfo signed=pm.getPackageArchiveInfo(f.getPath(),flags);
         PackageInfo me=pm.getPackageInfo(c.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
         if(signed==null||!me.packageName.equals(signed.packageName)||signed.getLongVersionCode()<=me.getLongVersionCode()
                 ||!a.name.equals("UVR-Android-"+signed.versionName+"-universal.apk")
