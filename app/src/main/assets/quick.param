@@ -1,0 +1,190 @@
+7767517
+188 204
+Input op0 0 1 input
+Convolution op1 1 1 input x0 0=32 1=1 3=1 4=0 5=1 6=128 9=1
+Convolution op2 1 1 x0 x3 0=32 1=3 3=1 4=1 5=1 6=9216 9=1
+Convolution op3 1 1 x3 x5 0=32 1=3 3=1 4=1 5=1 6=9216 9=1
+Convolution op4 1 1 x5 x7 0=32 1=3 3=1 4=1 5=1 6=9216 9=1
+Split op5 1 2 x7 x7_0 x7_1
+Reshape op6 1 1 x7_0 x9a 0=2048 1=-1
+Gemm op7 1 1 x9a x9b 5=1 6=1 8=256 9=2048 10=-1
+Reshape op8 1 1 x9b x9 0=256 1=-1 2=32
+BatchNorm op9 1 1 x9 x10 0=32 1=9.9999997474e-06
+ReLU op10 1 1 x10 x11
+Reshape op11 1 1 x11 x12a 0=256 1=-1
+Gemm op12 1 1 x12a x12b 5=1 6=1 8=2048 9=256 10=-1
+Reshape op13 1 1 x12b x12 0=2048 1=-1 2=32
+BatchNorm op14 1 1 x12 x13 0=32 1=9.9999997474e-06
+ReLU op15 1 1 x13 x14
+BinaryOp op16 2 1 x7_1 x14 x15 0=0
+Split op17 1 2 x15 x15_0 x15_1
+Convolution op18 1 1 x15_0 x16 0=64 1=2 3=2 4=0 5=1 6=8192 9=1
+Convolution op19 1 1 x16 x18 0=64 1=3 3=1 4=1 5=1 6=36864 9=1
+Convolution op20 1 1 x18 x20 0=64 1=3 3=1 4=1 5=1 6=36864 9=1
+Convolution op21 1 1 x20 x22 0=64 1=3 3=1 4=1 5=1 6=36864 9=1
+Split op22 1 2 x22 x22_0 x22_1
+Reshape op23 1 1 x22_0 x24a 0=1024 1=-1
+Gemm op24 1 1 x24a x24b 5=1 6=1 8=128 9=1024 10=-1
+Reshape op25 1 1 x24b x24 0=128 1=-1 2=64
+BatchNorm op26 1 1 x24 x25 0=64 1=9.9999997474e-06
+ReLU op27 1 1 x25 x26
+Reshape op28 1 1 x26 x27a 0=128 1=-1
+Gemm op29 1 1 x27a x27b 5=1 6=1 8=1024 9=128 10=-1
+Reshape op30 1 1 x27b x27 0=1024 1=-1 2=64
+BatchNorm op31 1 1 x27 x28 0=64 1=9.9999997474e-06
+ReLU op32 1 1 x28 x29
+BinaryOp op33 2 1 x22_1 x29 x30 0=0
+Split op34 1 2 x30 x30_0 x30_1
+Convolution op35 1 1 x30_0 x31 0=96 1=2 3=2 4=0 5=1 6=24576 9=1
+Convolution op36 1 1 x31 x33 0=96 1=3 3=1 4=1 5=1 6=82944 9=1
+Convolution op37 1 1 x33 x35 0=96 1=3 3=1 4=1 5=1 6=82944 9=1
+Convolution op38 1 1 x35 x37 0=96 1=3 3=1 4=1 5=1 6=82944 9=1
+Split op39 1 2 x37 x37_0 x37_1
+Reshape op40 1 1 x37_0 x39a 0=512 1=-1
+Gemm op41 1 1 x39a x39b 5=1 6=1 8=64 9=512 10=-1
+Reshape op42 1 1 x39b x39 0=64 1=-1 2=96
+BatchNorm op43 1 1 x39 x40 0=96 1=9.9999997474e-06
+ReLU op44 1 1 x40 x41
+Reshape op45 1 1 x41 x42a 0=64 1=-1
+Gemm op46 1 1 x42a x42b 5=1 6=1 8=512 9=64 10=-1
+Reshape op47 1 1 x42b x42 0=512 1=-1 2=96
+BatchNorm op48 1 1 x42 x43 0=96 1=9.9999997474e-06
+ReLU op49 1 1 x43 x44
+BinaryOp op50 2 1 x37_1 x44 x45 0=0
+Split op51 1 2 x45 x45_0 x45_1
+Convolution op52 1 1 x45_0 x46 0=128 1=2 3=2 4=0 5=1 6=49152 9=1
+Convolution op53 1 1 x46 x48 0=128 1=3 3=1 4=1 5=1 6=147456 9=1
+Convolution op54 1 1 x48 x50 0=128 1=3 3=1 4=1 5=1 6=147456 9=1
+Convolution op55 1 1 x50 x52 0=128 1=3 3=1 4=1 5=1 6=147456 9=1
+Split op56 1 2 x52 x52_0 x52_1
+Reshape op57 1 1 x52_0 x54a 0=256 1=-1
+Gemm op58 1 1 x54a x54b 5=1 6=1 8=32 9=256 10=-1
+Reshape op59 1 1 x54b x54 0=32 1=-1 2=128
+BatchNorm op60 1 1 x54 x55 0=128 1=9.9999997474e-06
+ReLU op61 1 1 x55 x56
+Reshape op62 1 1 x56 x57a 0=32 1=-1
+Gemm op63 1 1 x57a x57b 5=1 6=1 8=256 9=32 10=-1
+Reshape op64 1 1 x57b x57 0=256 1=-1 2=128
+BatchNorm op65 1 1 x57 x58 0=128 1=9.9999997474e-06
+ReLU op66 1 1 x58 x59
+BinaryOp op67 2 1 x52_1 x59 x60 0=0
+Split op68 1 2 x60 x60_0 x60_1
+Convolution op69 1 1 x60_0 x61 0=160 1=2 3=2 4=0 5=1 6=81920 9=1
+Convolution op70 1 1 x61 x63 0=160 1=3 3=1 4=1 5=1 6=230400 9=1
+Convolution op71 1 1 x63 x65 0=160 1=3 3=1 4=1 5=1 6=230400 9=1
+Convolution op72 1 1 x65 x67 0=160 1=3 3=1 4=1 5=1 6=230400 9=1
+Split op73 1 2 x67 x67_0 x67_1
+Reshape op74 1 1 x67_0 x69a 0=128 1=-1
+Gemm op75 1 1 x69a x69b 5=1 6=1 8=16 9=128 10=-1
+Reshape op76 1 1 x69b x69 0=16 1=-1 2=160
+BatchNorm op77 1 1 x69 x70 0=160 1=9.9999997474e-06
+ReLU op78 1 1 x70 x71
+Reshape op79 1 1 x71 x72a 0=16 1=-1
+Gemm op80 1 1 x72a x72b 5=1 6=1 8=128 9=16 10=-1
+Reshape op81 1 1 x72b x72 0=128 1=-1 2=160
+BatchNorm op82 1 1 x72 x73 0=160 1=9.9999997474e-06
+ReLU op83 1 1 x73 x74
+BinaryOp op84 2 1 x67_1 x74 x75 0=0
+Split op85 1 2 x75 x75_0 x75_1
+Convolution op86 1 1 x75_0 x76 0=192 1=2 3=2 4=0 5=1 6=122880 9=1
+Convolution op87 1 1 x76 x78 0=192 1=3 3=1 4=1 5=1 6=331776 9=1
+Convolution op88 1 1 x78 x80 0=192 1=3 3=1 4=1 5=1 6=331776 9=1
+Convolution op89 1 1 x80 x82 0=192 1=3 3=1 4=1 5=1 6=331776 9=1
+Split op90 1 2 x82 x82_0 x82_1
+Reshape op91 1 1 x82_0 x84a 0=64 1=-1
+Gemm op92 1 1 x84a x84b 5=1 6=1 8=8 9=64 10=-1
+Reshape op93 1 1 x84b x84 0=8 1=-1 2=192
+BatchNorm op94 1 1 x84 x85 0=192 1=9.9999997474e-06
+ReLU op95 1 1 x85 x86
+Reshape op96 1 1 x86 x87a 0=8 1=-1
+Gemm op97 1 1 x87a x87b 5=1 6=1 8=64 9=8 10=-1
+Reshape op98 1 1 x87b x87 0=64 1=-1 2=192
+BatchNorm op99 1 1 x87 x88 0=192 1=9.9999997474e-06
+ReLU op100 1 1 x88 x89
+BinaryOp op101 2 1 x82_1 x89 x90 0=0
+Deconvolution op102 1 1 x90 x91 0=160 1=2 3=2 4=0 5=1 6=122880 9=1
+BinaryOp op103 2 1 x91 x75_1 x94 0=2
+Convolution op104 1 1 x94 x95 0=160 1=3 3=1 4=1 5=1 6=230400 9=1
+Convolution op105 1 1 x95 x97 0=160 1=3 3=1 4=1 5=1 6=230400 9=1
+Convolution op106 1 1 x97 x99 0=160 1=3 3=1 4=1 5=1 6=230400 9=1
+Split op107 1 2 x99 x99_0 x99_1
+Reshape op108 1 1 x99_0 x101a 0=128 1=-1
+Gemm op109 1 1 x101a x101b 5=1 6=1 8=16 9=128 10=-1
+Reshape op110 1 1 x101b x101 0=16 1=-1 2=160
+BatchNorm op111 1 1 x101 x102 0=160 1=9.9999997474e-06
+ReLU op112 1 1 x102 x103
+Reshape op113 1 1 x103 x104a 0=16 1=-1
+Gemm op114 1 1 x104a x104b 5=1 6=1 8=128 9=16 10=-1
+Reshape op115 1 1 x104b x104 0=128 1=-1 2=160
+BatchNorm op116 1 1 x104 x105 0=160 1=9.9999997474e-06
+ReLU op117 1 1 x105 x106
+BinaryOp op118 2 1 x99_1 x106 x107 0=0
+Deconvolution op119 1 1 x107 x108 0=128 1=2 3=2 4=0 5=1 6=81920 9=1
+BinaryOp op120 2 1 x108 x60_1 x111 0=2
+Convolution op121 1 1 x111 x112 0=128 1=3 3=1 4=1 5=1 6=147456 9=1
+Convolution op122 1 1 x112 x114 0=128 1=3 3=1 4=1 5=1 6=147456 9=1
+Convolution op123 1 1 x114 x116 0=128 1=3 3=1 4=1 5=1 6=147456 9=1
+Split op124 1 2 x116 x116_0 x116_1
+Reshape op125 1 1 x116_0 x118a 0=256 1=-1
+Gemm op126 1 1 x118a x118b 5=1 6=1 8=32 9=256 10=-1
+Reshape op127 1 1 x118b x118 0=32 1=-1 2=128
+BatchNorm op128 1 1 x118 x119 0=128 1=9.9999997474e-06
+ReLU op129 1 1 x119 x120
+Reshape op130 1 1 x120 x121a 0=32 1=-1
+Gemm op131 1 1 x121a x121b 5=1 6=1 8=256 9=32 10=-1
+Reshape op132 1 1 x121b x121 0=256 1=-1 2=128
+BatchNorm op133 1 1 x121 x122 0=128 1=9.9999997474e-06
+ReLU op134 1 1 x122 x123
+BinaryOp op135 2 1 x116_1 x123 x124 0=0
+Deconvolution op136 1 1 x124 x125 0=96 1=2 3=2 4=0 5=1 6=49152 9=1
+BinaryOp op137 2 1 x125 x45_1 x128 0=2
+Convolution op138 1 1 x128 x129 0=96 1=3 3=1 4=1 5=1 6=82944 9=1
+Convolution op139 1 1 x129 x131 0=96 1=3 3=1 4=1 5=1 6=82944 9=1
+Convolution op140 1 1 x131 x133 0=96 1=3 3=1 4=1 5=1 6=82944 9=1
+Split op141 1 2 x133 x133_0 x133_1
+Reshape op142 1 1 x133_0 x135a 0=512 1=-1
+Gemm op143 1 1 x135a x135b 5=1 6=1 8=64 9=512 10=-1
+Reshape op144 1 1 x135b x135 0=64 1=-1 2=96
+BatchNorm op145 1 1 x135 x136 0=96 1=9.9999997474e-06
+ReLU op146 1 1 x136 x137
+Reshape op147 1 1 x137 x138a 0=64 1=-1
+Gemm op148 1 1 x138a x138b 5=1 6=1 8=512 9=64 10=-1
+Reshape op149 1 1 x138b x138 0=512 1=-1 2=96
+BatchNorm op150 1 1 x138 x139 0=96 1=9.9999997474e-06
+ReLU op151 1 1 x139 x140
+BinaryOp op152 2 1 x133_1 x140 x141 0=0
+Deconvolution op153 1 1 x141 x142 0=64 1=2 3=2 4=0 5=1 6=24576 9=1
+BinaryOp op154 2 1 x142 x30_1 x145 0=2
+Convolution op155 1 1 x145 x146 0=64 1=3 3=1 4=1 5=1 6=36864 9=1
+Convolution op156 1 1 x146 x148 0=64 1=3 3=1 4=1 5=1 6=36864 9=1
+Convolution op157 1 1 x148 x150 0=64 1=3 3=1 4=1 5=1 6=36864 9=1
+Split op158 1 2 x150 x150_0 x150_1
+Reshape op159 1 1 x150_0 x152a 0=1024 1=-1
+Gemm op160 1 1 x152a x152b 5=1 6=1 8=128 9=1024 10=-1
+Reshape op161 1 1 x152b x152 0=128 1=-1 2=64
+BatchNorm op162 1 1 x152 x153 0=64 1=9.9999997474e-06
+ReLU op163 1 1 x153 x154
+Reshape op164 1 1 x154 x155a 0=128 1=-1
+Gemm op165 1 1 x155a x155b 5=1 6=1 8=1024 9=128 10=-1
+Reshape op166 1 1 x155b x155 0=1024 1=-1 2=64
+BatchNorm op167 1 1 x155 x156 0=64 1=9.9999997474e-06
+ReLU op168 1 1 x156 x157
+BinaryOp op169 2 1 x150_1 x157 x158 0=0
+Deconvolution op170 1 1 x158 x159 0=32 1=2 3=2 4=0 5=1 6=8192 9=1
+BinaryOp op171 2 1 x159 x15_1 x162 0=2
+Convolution op172 1 1 x162 x163 0=32 1=3 3=1 4=1 5=1 6=9216 9=1
+Convolution op173 1 1 x163 x165 0=32 1=3 3=1 4=1 5=1 6=9216 9=1
+Convolution op174 1 1 x165 x167 0=32 1=3 3=1 4=1 5=1 6=9216 9=1
+Split op175 1 2 x167 x167_0 x167_1
+Reshape op176 1 1 x167_0 x169a 0=2048 1=-1
+Gemm op177 1 1 x169a x169b 5=1 6=1 8=256 9=2048 10=-1
+Reshape op178 1 1 x169b x169 0=256 1=-1 2=32
+BatchNorm op179 1 1 x169 x170 0=32 1=9.9999997474e-06
+ReLU op180 1 1 x170 x171
+Reshape op181 1 1 x171 x172a 0=256 1=-1
+Gemm op182 1 1 x172a x172b 5=1 6=1 8=2048 9=256 10=-1
+Reshape op183 1 1 x172b x172 0=2048 1=-1 2=32
+BatchNorm op184 1 1 x172 x173 0=32 1=9.9999997474e-06
+ReLU op185 1 1 x173 x174
+BinaryOp op186 2 1 x167_1 x174 x175 0=0
+Convolution op187 1 1 x175 output 0=4 1=1 3=1 4=0 5=1 6=128 9=0
