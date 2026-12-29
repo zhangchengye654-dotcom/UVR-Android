@@ -9,7 +9,7 @@ class PublishFeed {
         return Base64.getEncoder().encodeToString(Files.readAllBytes(path));
     }
     public static void main(String[] args)throws Exception {
-        if(args.length!=4)throw new IllegalArgumentException("Expected keystore, version, APK and UTF-8 notes file");
+        if(args.length!=4&&args.length!=5)throw new IllegalArgumentException("Expected keystore, version, APK and UTF-8 notes file");
         Path apk=Path.of(args[2]);
         if(!apk.getFileName().toString().equals("UVR-Android-"+args[1]+"-universal.apk"))throw new IllegalArgumentException();
         var digest=MessageDigest.getInstance("SHA-256");
@@ -27,6 +27,27 @@ class PublishFeed {
         Arrays.fill(pass,'\0');
         sig.update(data.getBytes(StandardCharsets.UTF_8));
         String signature=Base64.getEncoder().encodeToString(sig.sign());
+        String extra="";
+        if(args.length==5){
+            Path patch=Path.of(args[4]);
+            String bases=Files.readString(patch.resolveSibling(patch.getFileName().toString().replace(".zip",".bases"))).trim();
+            if(!bases.matches("[0-9.,]{5,180}")||!patch.getFileName().toString().equals("UVR-Android-"+args[1]+"-delta.zip"))throw new IllegalArgumentException();
+            String patchHash=HexFormat.of().formatHex(digest.digest(Files.readAllBytes(patch)));
+            String message=String.join("\n","uvr-delta-v1",args[1],sha,bases,""+Files.size(patch),patchHash);
+            sig.update(message.getBytes(StandardCharsets.UTF_8));
+            String proof=Base64.getEncoder().encodeToString(sig.sign());
+            extra=",\n  \"delta\": {\"bases\":\""+bases+"\",\"size\":"+Files.size(patch)+",\"sha256\":\""+patchHash+"\",\"signature\":\""+proof+"\"}";
+        }
+        // Mobile notices have their own signature and lifetime. Keep that envelope
+        // intact when only the app version changes. Clients verify it independently.
+        Path existing=Path.of("update.json");
+        if(Files.exists(existing)){
+            String prior=Files.readString(existing);
+            var mobile=java.util.regex.Pattern.compile(
+                "\"mobile\"\\s*:\\s*(\\{\\s*\"body64\"\\s*:\\s*\"[a-zA-Z0-9+/=]{1,5000}\"\\s*,\\s*\"signature\"\\s*:\\s*\"[a-zA-Z0-9+/=]{1,200}\"\\s*\\})").matcher(prior);
+            if(mobile.find())extra+=",\n  \"mobile\": "+mobile.group(1);
+            else if(prior.contains("\"mobile\""))throw new IllegalArgumentException("Check the previous mobile notice before publishing");
+        }
         String json="""
                 {
                   "version": "%s",
@@ -34,9 +55,9 @@ class PublishFeed {
                   "sha256": "%s",
                   "notes64": "%s",
                   "news64": "%s",
-                  "signature": "%s"
+                  "signature": "%s"%s
                 }
-                """.formatted(args[1],Files.size(apk),sha,notes,news,signature);
+                """.formatted(args[1],Files.size(apk),sha,notes,news,signature,extra);
         Files.writeString(Path.of("update.json"),json,StandardCharsets.UTF_8);
     }
 }

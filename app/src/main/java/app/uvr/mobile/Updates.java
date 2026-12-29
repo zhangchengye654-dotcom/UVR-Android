@@ -16,7 +16,7 @@ import org.json.*;
 import static app.uvr.mobile.Catalog.*;
 
 final class Updates {
-    static final String VERSION="2.1.1";
+    static final String VERSION="2.2.0";
     static final long PERIOD=12*3600000L;
     static final int JOB=203;
     static final AtomicBoolean checking=new AtomicBoolean();
@@ -56,10 +56,28 @@ final class Updates {
         if(!newer(v,VERSION)||!sha.matches("[0-9a-f]{64}")||size<1000000||size>1610612736L)return null;
         return new Asset(RELEASE+"v"+v+"/","UVR-Android-"+v+"-universal.apk",size,sha);
     }
+    static String bulletin(SharedPreferences p){
+        long expires=p.getLong("newsExpires",0);
+        return expires>0&&expires<=System.currentTimeMillis()?"":p.getString("bulletin","");
+    }
+    static boolean compact(SharedPreferences p){
+        long expires=p.getLong("newsExpires",0);
+        return (expires<=0||expires>System.currentTimeMillis())&&p.getBoolean("compact",false);
+    }
+    static Asset patch(Context c,Asset apk){
+        if(apk==null)return null;
+        SharedPreferences p=TrackPair.prefs(c);
+        String v=p.getString("deltaFor",""),sha=p.getString("deltaHash","");
+        long bytes=p.getLong("deltaSize",0);
+        if(!VERSION.equals(p.getString("deltaBase",""))||!apk.name.equals("UVR-Android-"+v+"-universal.apk")
+                ||bytes<=0||bytes>=apk.size||!sha.matches("[0-9a-f]{64}"))return null;
+        return new Asset(RELEASE+"v"+v+"/","UVR-Android-"+v+"-delta.zip",bytes,sha);
+    }
     private static class Release {
         String version,hash,notes;
         long size;
-        JSONObject news;
+        JSONObject news,delta;
+        long issued;
         int route;
     }
     private static String decode(String base64){
@@ -87,10 +105,25 @@ final class Updates {
             PackageInfo info=c.getPackageManager().getPackageInfo(c.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
             byte[] cert=info.signingInfo.getApkContentsSigners()[0].toByteArray();
             java.security.Signature verifier=java.security.Signature.getInstance("SHA256withRSA");
-            verifier.initVerify(CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(cert)));
+            java.security.cert.Certificate root=CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(cert));
+            verifier.initVerify(root);
             verifier.update(payload.getBytes(StandardCharsets.UTF_8));
             if(!verifier.verify(Base64.getDecoder().decode(data.getString("signature"))))throw new IOException();
             r.notes=decode(notes);r.news=new JSONObject(decode(news));
+            if(data.has("mobile"))try{
+                JSONObject mobile=NoticeCodec.verified(data.getJSONObject("mobile"));
+                if(mobile.getLong("issued")>=r.news.optLong("issued"))r.news=mobile;
+            }catch(Exception ignored){}
+            r.issued=r.news.optLong("issued");
+            if(data.has("delta"))try{
+                JSONObject d=data.getJSONObject("delta");
+                String bases=d.getString("bases"),sha=d.getString("sha256");
+                long bytes=d.getLong("size");
+                String patchData=String.join("\n","uvr-delta-v1",r.version,r.hash,bases,Long.toString(bytes),sha);
+                verifier.initVerify(root);verifier.update(patchData.getBytes(StandardCharsets.UTF_8));
+                if(bytes>0&&bytes<r.size&&sha.matches("[0-9a-f]{64}")&&Arrays.asList(bases.split(",")).contains(VERSION)
+                        &&verifier.verify(Base64.getDecoder().decode(d.getString("signature"))))r.delta=d;
+            }catch(Exception ignored){}
         }
         if(!r.version.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")||r.size<1000000||r.size>1610612736L||
                 r.hash==null||!r.hash.matches("[0-9a-f]{64}"))throw new IOException();
@@ -112,7 +145,7 @@ final class Updates {
                 Release r;
                 try{r=f.get();}catch(ExecutionException e){continue;}
                 if(best==null||newer(r.version,best.version)||r.version.equals(best.version)&&
-                        (r.route==1||best.news==null&&r.news!=null)){
+                        (r.issued>best.issued||r.issued==best.issued&&(r.route==1||best.news==null&&r.news!=null))){
                     best=r;
                     if(!newer(VERSION,r.version))deadline=Math.min(deadline,android.os.SystemClock.elapsedRealtime()+2200);
                 }
@@ -138,17 +171,23 @@ final class Updates {
                     message="线路数据较旧，请稍后重试";
                     return;
                 }
-                if(r.news!=null){
+                if(r.news!=null&&r.issued>=p.getLong("newsIssued",0)){
                     String body=r.news.optString("text","").trim(),id=r.news.optString("id","");
                     if(id.length()<=64&&body.length()<=280)edit.putString("bulletin",body).putString("bulletinId",id)
-                        .putBoolean("compact",r.news.optBoolean("compactHome",false));
+                        .putBoolean("compact",r.news.optBoolean("compactHome",false))
+                        .putLong("newsIssued",r.issued).putLong("newsExpires",r.news.optLong("expires"))
+                        .putInt("newsKind",r.news.optInt("kind"));
                 }
                 edit.putLong("checked",System.currentTimeMillis()).putString("checkedVersion",VERSION).putString("checkedVia",via);
                 if(newer(v,VERSION)){
+                    if(r.delta!=null)edit.putString("deltaFor",v).putString("deltaBase",VERSION)
+                        .putString("deltaHash",r.delta.getString("sha256")).putLong("deltaSize",r.delta.getLong("size"));
+                    else if(!v.equals(p.getString("deltaFor","")))edit.remove("deltaFor");
                     edit.putString("next",v).putLong("size",r.size).putString("digest",r.hash)
                             .putString("changes",r.notes.substring(0,Math.min(1200,r.notes.length()))).apply();
                     Asset a=available(c);if(a==null)throw new IOException();
                     message="发现新版本 v"+v;
+                    Downloads.prune(c,a,false);
                     if(!manual&&!v.equals(p.getString("notified",""))){
                         notifyUpdate(c,message);
                         p.edit().putString("notified",v).apply();
@@ -160,7 +199,7 @@ final class Updates {
                             downloading=Downloads.start(c,a,finish);
                     }
                 }else{
-                    edit.remove("next").remove("changes").remove("digest").remove("size").apply();
+                    edit.remove("next").remove("deltaFor").remove("changes").remove("digest").remove("size").apply();
                     message="此版本是最新版";
                 }
             }catch(Exception ex){message="检查失败，请切换线路重试";}

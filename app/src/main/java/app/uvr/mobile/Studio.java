@@ -66,14 +66,14 @@ final class Studio {
             case 1:
                 title("设置",null);
                 row("导出设置",o.summary(),"格式、音轨、无损副本和保存位置",()->a.page(3));
-                row("内置模型",Options.NAMES[o.model],"极速轻量、Ultra、骁龙、UVR 和三轨分离",()->a.page(2));
+                row("模型管理",Options.NAMES[o.model],"极速轻量、Ultra、骁龙、UVR 和三轨分离",()->a.page(2));
                 row("专业参数",o.gpu==0?"CPU":o.gpu==1?"自动测速":"GPU","加速方式、重叠、降噪和归一化",()->a.page(4));
                 row("软件更新",Updates.available(a)==null?"v"+Updates.VERSION:"有新版本","GitHub 自动检查、公告和下载",()->a.page(5));
                 title("个性化",null);
                 option("外观","theme",new String[]{"跟随系统","浅色","深色"},null,p.getInt("theme",0),null);
                 option("强调色","accent",new String[]{"薄荷绿","海湾蓝"},null,p.getInt("accent",0),null);
                 toggle("完成后振动","vibrate",false,"所有任务结束时短振一次。");
-                toggle("紧凑首页","dense",p.getBoolean("compact",false),"缩小首页波形，把更多空间留给设置。");
+                toggle("紧凑首页","dense",Updates.compact(p),"缩小首页波形，把更多空间留给设置。");
                 row("关于与许可","","音频只在本机处理",a::about);
                 break;
             case 2:models();break;
@@ -123,28 +123,80 @@ final class Studio {
             ui.add(box,ui.button("暂停下载",null,CARD,GREEN,v->Downloads.pause()),10);
         }else if(!Downloads.status.isEmpty())ui.add(root,ui.txt(Downloads.status,14,GREEN,true),12);
     }
+    void speed(){
+        option("高速多线程下载","workers",new String[]{"自动 · 2～4 条","单线程","2 条","4 条","6 条"},
+                new int[]{0,1,2,4,6},p.getInt("workers",0),
+                "模型和软件更新共用。自动模式在计费网络用 2 条连接，其他网络用 4 条。线路限速时可试单线程。下次下载生效。");
+    }
     void models(){
-        title("内置模型","所有模型随安装包提供。点击切换，离线可用。");
-        model(2,"极速轻量","Standard · 手机 CPU，优先速度和续航，适合长音频。");
-        model(3,"Ultra","RoFormer · 手机 CPU，适合对比人声残留和细节，限非商业用途。");
+        title("模型管理","快速模型随应用安装。其他模型可按需下载，升级后保留。已下载 "+Catalog.mb(Catalog.space(a))+"。");
+        option("下载线路","modelRoute",Models.ROUTES,null,p.getInt("modelRoute",0),
+                "自动测速会比较 GitHub、gh-proxy.com 和 ghproxy.net。中断时自动换线，指定线路时只用该线路。");
+        transfer();speed();
+        model(2,"极速轻量","Standard · 长音频优先，适合手机 CPU。");
+        model(3,"Ultra","RoFormer · 尝试改善串音，限非商业用途。");
         model(4,"骁龙 NPU",Catalog.npu()?
-                "Ultra FP16 · "+Catalog.soc()+"，试验性加速，驱动不可用时转 CPU。限非商业用途。"+p.getString("npuStatus",""):
-                "Ultra FP16 · 当前设备未匹配骁龙运行条件，可选上方的 Ultra。");
+                "Ultra FP16 · "+Catalog.soc()+"。驱动不可用会切换至已安装的 CPU 模型，限非商业用途。"+p.getString("npuStatus",""):
+                "需要兼容的骁龙芯片及驱动。");
         title("MDX-Net","可在专业参数中开启 Vulkan 自动测速。");
-        model(6,"Inst HQ 5","伴奏优先 · 适合去人声，对比 HQ 3 的乐器细节。");
-        model(7,"Voc FT","人声优先 · 尝试提取主唱、减少乐器串入。");
-        model(0,"快速","MDX-Net 1 · 适合短片段和低内存设备。");
-        model(1,"高质量","Inst HQ 3 · 保留旧版伴奏模型。");
-        title("额外处理","开启后会增加一次推理，建议先试听。");
-        row("三轨分离 · KARA",o.output==3?"已启用":"启用","先提取人声，再拆分主唱与和声。和声轨可能含有残留。",()->{
-            p.edit().putInt("output",o.output==3?0:3).apply();a.refresh();
-        });
-        toggle("人声去混响","dereverb",false,"Reverb HQ · 减少人声拖尾，可能同时削弱气声。仅保存伴奏时跳过。");
+        model(0,"快速","MDX-Net 1 · 内置，断网可用。");
+        model(6,"Inst HQ 5","伴奏优先 · 比较乐器细节。");
+        model(7,"Voc FT","人声优先 · 减少乐器串入。");
+        model(1,"高质量","Inst HQ 3 · 兼容旧版。");
+        title("附加处理","启用后将多执行一次推理。");
+        model(5,"三轨分离","KARA · 分离主唱、和声、伴奏。");
+        model(8,"人声去混响","Reverb HQ · 减少拖尾，也可能削弱气声。");
+        title("批量管理","可从手机上保存的 2.1.1 完整 APK 提取模型，无需重新下载。");
+        row("安装全部可用模型","","逐个校验并跳过已安装的模型，最多约 491 MB。",()->chooseModel(0));
+        row("清理模型","管理","可单独删除模型或清空未完成的下载，保留已导出的音频。",this::manage);
+    }
+    void manage(){
+        ArrayList<Integer> ids=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();
+        for(int i=1;i<Catalog.MODELS.length;i++){
+            Catalog.Asset f=Catalog.MODELS[i];long size=f.file(a).length()+f.partial(a);
+            if(size>0){ids.add(i);labels.add(Catalog.name(i)+"   "+Catalog.mb(size)+(f.exists(a)?"":" · 未完成"));}
+        }
+        if(ids.isEmpty()){a.toast("没有可清理的模型");return;}
+        new AlertDialog.Builder(a).setTitle("选择要移除的模型").setItems(labels.toArray(new String[0]),(d,i)->remove(ids.get(i))).show();
+    }
+    void remove(int id){
+        if(Downloads.active>=0||a.busy()){a.toast("请先暂停下载或等待任务完成");return;}
+        new AlertDialog.Builder(a).setTitle("移除"+Catalog.name(id)+"？").setMessage("可随时重新下载。移除正在使用的模型会切换到内置快速模型。")
+                .setNegativeButton("取消",null).setPositiveButton("移除",(d,k)->{Catalog.remove(a,id);Downloads.status="";a.refresh();}).show();
+    }
+    void chooseModel(int id){
+        if(Downloads.active>=0){a.toast("请先暂停当前下载");return;}
+        boolean ready=id>0&&Catalog.ready(a,id);
+        String name=id==0?"全部可用模型":Catalog.name(id);
+        boolean extra=id==5||id==8,on=id==5?o.output==3:id==8?p.getBoolean("dereverb",false):o.model==id;
+        if(ready){
+            new AlertDialog.Builder(a).setTitle(name).setItems(new String[]{extra?(on?"关闭":"启用"):"使用此模型","移除模型"},(d,k)->{
+                if(k==1){remove(id);return;}
+                if(id==5&&on)p.edit().putInt("output",0).apply();
+                else if(id==8&&on)p.edit().putBoolean("dereverb",false).apply();
+                else Models.select(a,id);
+                if(extra)a.refresh();else a.backPage();
+            }).show();return;
+        }
+        boolean partial=id>0&&Catalog.MODELS[id].part(a).length()>0;
+        String[] items={id==0?"全部下载":(partial?"继续下载":"下载并启用")+" · "+Catalog.mb(Math.max(0,Catalog.MODELS[id].size-Catalog.MODELS[id].partial(a))),"从本地文件导入"};
+        new AlertDialog.Builder(a).setTitle(name).setItems(items,(d,k)->{
+            if(k==0){Models.start(a,id,null,id!=0);a.showTransfer();}
+            else{
+                p.edit().putInt("importId",id).apply();
+                try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),71);}
+                catch(RuntimeException ex){a.toast("无法打开文件选择器");}
+            }
+        }).show();
     }
     void model(int id,String name,String desc){
-        boolean ok=Catalog.ready(a,id);
-        row(name,!ok?"需骁龙设备":id==o.model?"使用中":"内置",desc,ok?()->{
-            p.edit().putInt("model",id).apply();a.backPage();
+        boolean ok=id!=4||Catalog.npu(),ready=Catalog.ready(a,id);
+        boolean on=id==5?o.output==3:id==8?p.getBoolean("dereverb",false):id==o.model;
+        String state=!ok?"需骁龙设备":ready?(on?"使用中":"已安装"):Models.downloading==id?"下载中":
+                (Catalog.MODELS[id].part(a).length()>0?"续传 ":"下载 ")+Catalog.mb(Math.max(0,Catalog.MODELS[id].size-Catalog.MODELS[id].partial(a)));
+        row(name,state,desc,ok?()->{
+            if(id==0){Models.select(a,id);a.backPage();}
+            else chooseModel(id);
         }:null);
     }
     void updates(){
@@ -157,17 +209,28 @@ final class Studio {
         transfer();
         if(pkg!=null&&Downloads.active<0){
             boolean saved=pkg.exists(a);
-            ui.add(root,ui.button(saved?"安装更新":(pkg.part(a).length()>0?"继续下载 · ":"下载更新 · ")+((pkg.size+999999)/1000000)+" MB",null,FILL,WHITE,v->{
+            Catalog.Asset patch=Updates.patch(a,pkg),item=patch==null?pkg:patch;
+            String label=item.part(a).length()>0?"继续下载":patch==null?"下载更新":"增量更新";
+            ui.add(root,ui.button(saved?"安装更新":label+" · "+Catalog.mb(item.size),null,FILL,WHITE,v->{
                 if(saved)Updates.install(a);
-                else {Downloads.start(a,pkg,null);a.refresh();}
+                else {Downloads.start(a,pkg,null);a.showTransfer();}
             }),14);
+            if(!saved&&patch!=null)row("改用完整包",Catalog.mb(pkg.size),"只在增量包无法使用时选择。",()->{
+                Downloads.start(a,pkg,null,true);a.showTransfer();
+            });
         }
+        row("清理更新缓存","","删除安装包和未完成的补丁，不影响模型或音频。",()->{
+            if(Downloads.active>=0){a.toast("请先暂停下载");return;}
+            new AlertDialog.Builder(a).setTitle("清理更新缓存？").setNegativeButton("取消",null)
+                .setPositiveButton("清理",(d,k)->{long size=Downloads.prune(a,null,true);Downloads.status="";a.refresh();a.toast("已释放 "+Catalog.mb(size));}).show();
+        });
         option("更新线路","route",new String[]{"自动","备用线路","GitHub 直连"},null,p.getInt("route",0),
                 "自动模式同时查询 GitHub 与备用源。网络受限可选备用线路，经 jsDelivr、gh-proxy.com 或 ghproxy.net 读取公开文件。音频始终留在本机。");
+        speed();
         toggle("后台自动检查","auto",true,"连接网络时约每 12 小时检查一次版本和公告。时间由系统调度。");
         toggle("Wi-Fi 自动下载","wifi",false,"发现新版且当前为非计费 Wi-Fi 时开始下载。安装需在系统界面确认。");
-        String msg=p.getString("bulletin","");
-        title("公告",msg.isEmpty()?"暂无公告":msg);
+        String msg=Updates.bulletin(p);
+        title(NoticeCodec.label(p.getInt("newsKind",0)),msg.isEmpty()?"暂无公告":msg);
         toggle("首页显示公告","announcements",true,"关闭后仍可在此处查看公告。");
         row("查看 GitHub 发布页","","网络受限时可在浏览器中下载。",()->{
             try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+Catalog.REPO+"/releases")));}

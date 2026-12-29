@@ -8,7 +8,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import static app.uvr.mobile.Catalog.Asset;
 
-/** Single, resumable, hash-checked transport. Partial bytes stay in private storage. */
+/** Shared, resumable, hash-checked transport. Partial bytes stay in private storage. */
 final class Downloads {
     static final ExecutorService IO=Executors.newSingleThreadExecutor();
     static volatile int active=-1,revision;
@@ -16,12 +16,15 @@ final class Downloads {
     static volatile boolean paused;
     static volatile HttpURLConnection connection;
     static void pause(){
-        paused=true;
+        paused=true;FastDownload.cancel();
         HttpURLConnection h=connection;
         if(h!=null)new Thread(h::disconnect).start();
     }
     static final String[] PROXIES={"https://gh-proxy.com/","https://ghproxy.net/"};
     static HttpURLConnection open(String address,long from,boolean metadata)throws IOException{
+        return open(address,from,metadata,-1);
+    }
+    static HttpURLConnection open(String address,long from,boolean metadata,long last)throws IOException{
         URL u=new URL(address);
         for(int i=0;i<6;i++){
             String host=u.getHost().toLowerCase(Locale.ROOT);
@@ -35,7 +38,7 @@ final class Downloads {
             h.setUseCaches(false);
             h.setRequestProperty("User-Agent","UVR-Android/"+Updates.VERSION);
             h.setRequestProperty("Accept-Encoding","identity");
-            if(from>0) h.setRequestProperty("Range","bytes="+from+"-");
+            if(from>0||last>=0)h.setRequestProperty("Range","bytes="+from+"-"+(last<0?"":Long.toString(last)));
             h.setInstanceFollowRedirects(false);
             int code;
             try{code=h.getResponseCode();}catch(IOException e){h.disconnect();throw e;}
@@ -67,7 +70,7 @@ final class Downloads {
             if(!a.hash.equalsIgnoreCase(hex.toString()))throw new IOException("文件校验失败，请重新下载");
         } catch(NoSuchAlgorithmException e){throw new IOException("缺少校验支持",e);}
     }
-    private static void fetch(Context c,Asset a,String address,String route)throws IOException{
+    static void fetch(Context c,Asset a,String address,String route)throws IOException{
         File tmp=a.part(c);
         long offset=tmp.length();
         if(offset>=a.size)offset=0;
@@ -97,27 +100,50 @@ final class Downloads {
         try{verify(a,tmp);}catch(IOException e){tmp.delete();throw e;}
         if(!tmp.renameTo(a.file(c)))throw new IOException("文件保存失败");
     }
-    static synchronized boolean start(Context context,Asset apk,Runnable done){
+    static long prune(Context c,Asset next,boolean all){
+        long released=0;
+        synchronized(Downloads.class){
+            if(active>=0)return 0;
+            File[] list=c.getFilesDir().listFiles();
+            if(list!=null)for(File f:list){
+                String n=f.getName();
+                if(!n.startsWith("UVR-Android-"))continue;
+                if(!all&&next!=null&&(n.startsWith(next.name)||n.startsWith(next.name.replace("-universal.apk","-delta.zip")))&&!n.endsWith(".merge"))continue;
+                long sz=f.length();if(f.delete())released+=sz;
+            }
+        }
+        return released;
+    }
+    static boolean start(Context context,Asset apk,Runnable done){
+        return start(context,apk,done,false);
+    }
+    static synchronized boolean start(Context context,Asset apk,Runnable done,boolean full){
         if(active>=0||apk==null)return false;
         active=8;paused=false;status="正在准备…";revision++;
         Context c=context.getApplicationContext();
         IO.execute(()->{
             try{
-                if(!apk.exists(c)){
-                    int mode=TrackPair.prefs(c).getInt("route",0);
-                    int[] order=mode==1?new int[]{1,2}:mode==2?new int[]{0}:new int[]{0,1,2};
-                    for(int i:order){
-                        if(paused)break;
-                        try{
-                            fetch(c,apk,i==0?apk.url:PROXIES[i-1]+apk.url,i==0?"GitHub":"备用 "+i);
-                            break;
-                        }catch(IOException ex){
-                            if("可用空间不足".equals(ex.getMessage()))throw ex;
-                            if(i==order[order.length-1])throw new IOException("下载中断，请切换线路后继续");
-                        }
-                    }
+                Asset patch=full?null:Updates.patch(c,apk);
+                Asset item=patch==null?apk:patch;
+                if(!apk.exists(c)&&!item.exists(c)){
+                    new FastDownload(c,item,patch==null?"安装包":"增量包").fetch(c);
                 }
                 if(paused)throw new IOException();
+                if(!apk.exists(c)&&patch!=null){
+                    File tmp=new File(c.getFilesDir(),apk.name+".merge");
+                    status="正在验证增量数据";
+                    try{
+                        verify(patch,patch.file(c));
+                        Delta.apply(new File(c.getApplicationInfo().sourceDir),Updates.VERSION,patch.file(c),tmp,apk.size,apk.hash,(n,total)->{
+                            if(paused)throw new IOException("已暂停");
+                            status="正在合成安装包 · "+n*100/total+"%";
+                        });
+                        if(!tmp.renameTo(apk.file(c)))throw new IOException("无法保存合成结果");
+                        patch.file(c).delete();
+                    }catch(Exception e){if(!paused)patch.file(c).delete();throw e;}
+                    finally{tmp.delete();}
+                }
+                status="正在验证安装包签名";
                 Updates.validate(c,apk);
                 Updates.installRequested=true;
                 Updates.notifyUpdate(c,"更新已下载，点按确认安装");

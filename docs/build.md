@@ -11,12 +11,10 @@ $env:JAVA_HOME = 'C:\Program Files\Java\jdk-21'
 $env:ANDROID_HOME = 'C:\Android\Sdk'
 $env:ANDROID_NDK_HOME = 'C:\Android\android-ndk-r30'
 .\tools\get-ncnn.ps1
-python -m pip install numpy==2.3.5 onnx==1.19.1
-python tools/export.py
 .\build.ps1
 ```
 
-首次构建时，tools/get-offline.ps1 校验 build/offline 下的 MDX 权重，并获取固定摘要的 NVS 模型与归属文件。tools/get-hexagon.ps1 从 ggml b13758 提取匹配的 ARM64 和 Hexagon 库，使用 NDK 重新编译 NPU 接口。上述文件由 build.ps1 打入 APK。手机端无需联网下载模型或运行库。
+2.2.0 只打包 MDX-Net 1 快速权重。tools/get-hexagon.ps1 从 ggml b13758 提取匹配的 ARM64 和 Hexagon 库，使用 NDK 重新编译 NPU 接口。模型清单内引用的 v2.1.1 universal.apk 是公开的固定数据源，请勿覆盖或删除。Catalog.java 中记录每个未压缩条目的偏移、长度和 SHA-256。修改模型需要重新生成并验证这些信息。
 
 tools/get-runtime.ps1 会从 Maven Central 下载 ExecuTorch、fbjni、NativeLoader 和 Kotlin 标准库，并从上游运行库归档提取许可文件。tools/get-lame.ps1 从 SourceForge 获取未修改的 LAME 3.100，单独编译成 libmp3lame.so。脚本固定源文件 SHA-256，需要 curl.exe 和 tar.exe。要替换 LAME，可在验证解包后用兼容源码替换 build/lame-3.100，重新执行完整构建。安装自签名版本应使用测试设备或独立应用 ID。
 
@@ -32,7 +30,7 @@ tools/get-runtime.ps1 会从 Maven Central 下载 ExecuTorch、fbjni、NativeLoa
 
 ## 模型转换和验证
 
-已测试 Python 3.12。首次构建需要生成额外的模型，数值对比为可选步骤。
+已测试 Python 3.12。下面的模型转换和数值对比用于验证或更新模型，常规打包可跳过。
 
 ```powershell
 python -m pip install numpy==2.3.5 onnx==1.19.1 onnxruntime==1.23.2 ncnn==1.0.20261020
@@ -40,7 +38,7 @@ python tools/export.py
 python tests/compare.py
 ```
 
-转换脚本从标准的 UVR 安装目录读取模型，也可以用 `--models` 指定目录。缺少的模型从 [UVR 公开发布页](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models) 获取。脚本只接受校验一致的六份原始 ONNX 权重。原始模型保存在本地构建缓存，仓库包含全部 .param 和两款内置模型的 .bin。其余四份权重生成到 build/offline 并内置于 APK。
+转换脚本从标准的 UVR 安装目录读取模型，也可以用 `--models` 指定目录。缺少的模型从 [UVR 公开发布页](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models) 获取。脚本只接受校验一致的六份原始 ONNX 权重。原始模型保存在本地构建缓存，仓库包含全部 .param 和两款内置模型的 .bin。其余四份权重生成到 build/offline，供开发测试和制作离线安装包使用。
 
 | 原始文件 | SHA-256 |
 | --- | --- |
@@ -67,12 +65,19 @@ UVR v5.6 提供了 [MDX 参数与分离方法](https://github.com/Anjok07/ultima
 ## 如何发布新版本
 
 1. 同步更新 build.ps1 的 versionName、安装包文件名和 Updates.VERSION，递增 versionCode。保持包名和签名不变。
-2. 在 [announcement.json](../announcement.json) 中维护公告。每条新公告使用新 id，text 最多 280 字，留空可取消展示。compactHome 只影响未手动设置布局的用户。公告不能执行代码或更改下载地址。
-3. 在已设置 UVR_STORE_PASS 的本地进程中用同一把 RSA 签名密钥和别名 uvr 生成签名清单。示例中的 notes.txt 是 UTF-8 纯文本更新说明。只更新公告时也要用相同版本的已发布 APK 重新签署清单。
+2. 在 [announcement.json](../announcement.json) 中维护公告。每条新公告使用新 id 和当前 UTC 毫秒时间戳 issued，text 最多 280 字，留空可取消展示。compactHome 只影响未手动设置布局的用户。公告不能执行代码或更改下载地址。
+3. 在已设置 UVR_STORE_PASS 的本地进程中用同一把 RSA 签名密钥和别名 uvr 生成签名清单。示例中的 notes.txt 是 UTF-8 纯文本更新说明。电脑端更新公告需同步生成清单。手机端只修改 update.json 内的 mobile 字段，使用独立签名。更新版本时先同步主分支，保留较新的手机公告。
 
 ```powershell
-& "$env:JAVA_HOME\bin\java.exe" tools/PublishFeed.java C:\keys\release.p12 2.1.1 build/UVR-Android-2.1.1-universal.apk notes.txt
+python tools/delta.py build/UVR-Android-2.2.0-universal.apk
+& "$env:JAVA_HOME\bin\java.exe" tools/PublishFeed.java C:\keys\release.p12 2.2.0 build/UVR-Android-2.2.0-universal.apk notes.txt build/UVR-Android-2.2.0-delta.zip
 ```
 
-4. 在 GitHub Release 草稿中上传 APK、对应的 .sha256 和 build/lame-3.100.tar.gz，核对大小与摘要。发布正式版本并设为 Latest。标签形如 v2.1.1。将签名后的 update.json 提交到 main，供备用线路读取。请勿提交密钥或密码。
-5. 客户端并发检查 GitHub 最新正式版和配置的清单源，选择有效结果中的较高版本。清单以 SHA256withRSA 验证，数据含版本、字节数、SHA-256、更新说明及公告。下载地址根据固定仓库与版本生成。更新包根据 SHA-256、包名、版本名、递增版本代码和当前签名证书校验，经只读 ContentProvider 交给系统安装器。第三方缓存有延迟，发布后请测试直连和备用线路。
+4. 差分脚本查找 build 中的旧版正式安装包，并输出 .zip 和 .bases。没有合适的旧版时跳过脚本，省略签名命令最后一个参数。用 tests/CheckDelta.java 对每个支持的旧版本验证合成结果。
+
+5. 在 GitHub Release 草稿中上传 APK、对应的 .sha256、已生成的差分 ZIP 和 build/lame-3.100.tar.gz，核对大小与摘要。发布正式版本并设为 Latest。标签形如 v2.2.0。将签名后的 update.json 提交到 main，供备用线路读取。请勿提交密钥或密码。
+6. 客户端并发检查 GitHub 最新正式版和配置的清单源，选择有效结果中的较高版本。清单以 SHA256withRSA 验证，数据含版本、字节数、SHA-256、更新说明及公告。下载地址根据固定仓库与版本生成。更新包根据 SHA-256、包名、版本名、递增版本代码和当前签名证书校验，经只读 ContentProvider 交给系统安装器。第三方缓存有延迟，发布后请测试直连和备用线路。
+
+增量清单单独签名，并绑定目标版本、目标 APK 摘要、适配版本、补丁长度和摘要。旧客户端可忽略增量信息。补丁只能复制已安装 APK 的字节范围或写入字面数据，合成结果再次通过完整 APK 校验。2.1.x 客户端首次升级仍需完整小包，后续补丁只为支持增量功能的版本生成。
+
+手机公告使用独立的 P-256 验签公钥，见 NoticeCodec.java。仅包含签名后的文字、时间、分类和紧凑布局建议。应用根签名仍由正式 APK 证书验证。根公告和手机公告取时间较新者。仓库中请勿保存管理端私钥、授权文件、访问令牌或签名密码。

@@ -15,7 +15,7 @@ final class Options {
     Options(Context c) {
         SharedPreferences p=TrackPair.prefs(c);
         int id=p.getInt("model",2);
-        model=Catalog.ready(c,id)&&id!=5?id:2;
+        model=Catalog.ready(c,id)&&id!=5?id:0;
         int o=p.getInt("output",0);
         output=o;
         dereverb=o!=2&&p.getBoolean("dereverb",false);

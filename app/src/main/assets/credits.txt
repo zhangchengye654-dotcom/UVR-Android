@@ -1,20 +1,20 @@
-UVR 分轨 2.1.1 · 独立 Android 实现
+UVR 分轨 2.2.0 · 独立 Android 实现
 
 基于 Ultimate Vocal Remover v5.6 的 MDX 推理方法。
 致谢 UVR、Anjok07 和项目贡献者，以及 KUIELab 与 Woosung Choi。
 https://github.com/Anjok07/ultimatevocalremovergui/tree/v5.6
 https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models
 
-内置移动模型与 UVR 模型
+移动模型与 UVR 模型
 三轨第二步使用 UVR_MDXNET_KARA，主唱为预测值，和声为剩余人声。属于实验性功能。
-移动模型由 cwuom 发布，随包提供原始权重，应用自行实现模型输入输出处理。
+移动模型由 cwuom 发布，按需下载原始权重，应用自行实现模型输入输出处理。
 https://github.com/cwuom/neri-vocal-separation
 https://github.com/cwuom/NeriPlayer/releases/tag/vocal-separation-v4
 Standard (nvs-m-v1) 请遵守上游使用条件。Ultra (nvs-p-v5) 的 CPU、NPU 权重仅限非商业用途，CC BY-NC-SA 4.0。
 https://creativecommons.org/licenses/by-nc-sa/4.0/
 训练来源和归属见assets/nvs-p-v5-training-data.csv 和 APK 内 assets/nvs-p-v5-NOTICE.txt。
 骁龙后端修改自 cwuom 的 GPL-3.0 实现 f957f88，并链接 ggml b13758 原生库。源代码及构建信息见
-https://github.com/zhangchengye654-dotcom/UVR-Android/tree/v2.1.1/app/src/main/cpp/npu
+https://github.com/zhangchengye654-dotcom/UVR-Android/tree/v2.2.0/app/src/main/cpp/npu
 https://github.com/ggml-org/llama.cpp/releases/tag/b13758
 https://github.com/cwuom/neri-vocal-separation/tree/main/npu
 APK 包含 NVS-GPL-3.0.txt、llama-mit.txt 与 Apache-2.0.txt。

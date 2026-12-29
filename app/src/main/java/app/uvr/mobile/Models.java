@@ -1,0 +1,91 @@
+package app.uvr.mobile;
+
+import android.content.*;
+import android.net.Uri;
+import android.os.*;
+import java.io.*;
+import static app.uvr.mobile.Catalog.*;
+import static app.uvr.mobile.Downloads.*;
+
+/** Only the public, immutable offline bundle goes through download mirrors. */
+final class Models {
+    static final String[] ROUTES={"自动测速","备用 1","备用 2","GitHub 直连"};
+    static volatile int downloading;
+    static void save(Context c,int id,InputStream stream,long from,String source)throws IOException{
+        Asset a=MODELS[id];
+        long now=SystemClock.elapsedRealtime(),begin=now,count=from;
+        try(BufferedOutputStream out=new BufferedOutputStream(new FileOutputStream(a.part(c),from>0),131072)){
+            byte[] block=new byte[131072];
+            while(count<a.size&&!paused){
+                int n=stream.read(block,0,(int)Math.min(block.length,a.size-count));
+                if(n<0)throw new EOFException();
+                out.write(block,0,n);count+=n;
+                now=SystemClock.elapsedRealtime();
+                status=name(id)+" · "+(100*count/a.size)+"% · "+source+"\n"+mb(count)+" / "+mb(a.size)+
+                    "   "+mb((count-from)*1000/Math.max(100,now-begin))+"/s";
+            }
+        }
+        if(paused)throw new IOException();
+        finish(c,id);
+    }
+    static void finish(Context c,int id)throws IOException{
+        Asset a=MODELS[id];File tmp=a.part(c);
+        status="正在校验 · "+name(id);
+        try{verify(a,tmp);}catch(IOException e){tmp.delete();throw e;}
+        if(!tmp.setReadOnly()||!tmp.renameTo(a.file(c)))throw new IOException("无法保存模型");
+    }
+    static void download(Context c,int id,Uri local)throws IOException{
+        Asset a=MODELS[id];File part=a.part(c);
+        if(a.exists(c))return;
+        if(local!=null){
+            if(c.getFilesDir().getUsableSpace()<a.size-a.partial(c)+4194304)throw new IOException("可用空间不足");
+            status="正在导入 "+name(id);
+            try(ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(local,"r")){
+                if(fd==null)throw new IOException("文件不可用");
+                long size=fd.getStatSize();
+                if(size!=537715905L&&size!=a.size)throw new IOException("请选择 2.1.1 完整 APK 或对应模型原文件");
+                try(FileInputStream in=new FileInputStream(fd.getFileDescriptor())){
+                    if(size!=a.size)in.getChannel().position(a.offset);
+                    if(part.exists()&&!part.delete())throw new IOException("临时文件无法重置");
+                    RangeTransfer.map(part).delete();
+                    save(c,id,in,0,"本机");
+                }
+            }
+            return;
+        }
+        new FastDownload(c,a,name(id)).fetch(c);
+    }
+    static void select(Context c,int id){
+        SharedPreferences.Editor e=TrackPair.prefs(c).edit();
+        if(id==5)e.putInt("output",3);
+        else if(id==8)e.putBoolean("dereverb",true);
+        else e.putInt("model",id);
+        e.apply();
+    }
+    static boolean start(Context context,int id,Uri local,boolean use){
+        Context c=context.getApplicationContext();
+        synchronized(Downloads.class){
+            if(active>=0)return false;
+            active=10+id;downloading=id;paused=false;status="准备模型…";revision++;
+        }
+        IO.execute(()->{
+            try{
+                if(id==0){
+                    for(int k:new int[]{2,6,7,3,5,8,1,4}){
+                        if(k==4&&!npu())continue;
+                        if(paused)throw new IOException();downloading=k;download(c,k,local);
+                    }
+                    status="可用模型已全部安装";
+                }else{
+                    download(c,id,local);
+                    if(use)select(c,id);
+                    status=name(id)+(use?" 已启用":" 已安装");
+                }
+            }catch(Exception e){
+                String m=String.valueOf(e.getMessage());
+                status=paused?"已暂停，点模型可继续":m.matches(".*[一-龥].*")?m:"模型准备失败，请重试";
+            }finally{downloading=0;active=-1;revision++;}
+        });
+        return true;
+    }
+}

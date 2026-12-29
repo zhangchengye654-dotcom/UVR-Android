@@ -12,3 +12,4 @@ app/src/main/cpp/dr_mp3.h -text
 app/src/main/cpp/kissfft/* -text
 app/src/main/cpp/dr_mp3.h linguist-vendored
 app/src/main/cpp/kissfft/* linguist-vendored
+app/src/main/assets/nvs-p-v5-training-data.csv binary linguist-vendored

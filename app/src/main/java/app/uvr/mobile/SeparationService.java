@@ -45,11 +45,10 @@ public final class SeparationService extends Service {
                 prefs.edit().remove(key).apply();
             }
             clean(app);
-            if(prefs.getBoolean("npuCrash",false))prefs.edit().putInt("model",3).putString("npuStatus","上次加速意外中断，已切回 Ultra CPU").remove("npuCrash").apply();
-            File[] cache=app.getFilesDir().listFiles();
+            if(prefs.getBoolean("npuCrash",false))prefs.edit().putInt("model",Catalog.ready(app,3)?3:0).putString("npuStatus","上次加速意外中断，已切回 CPU").remove("npuCrash").apply();
             Catalog.Asset next=Updates.available(app);
-            if(cache!=null)for(File file:cache)if(file.getName().startsWith("UVR-Android-")&&
-                (next==null||!file.getName().startsWith(next.name)))file.delete();
+            Downloads.prune(app,next,false);
+            Catalog.prune(app);
         });
     }
 
@@ -100,7 +99,7 @@ public final class SeparationService extends Service {
     private final Handler ui=new Handler(Looper.getMainLooper());
 
     private native long runNative(AssetManager mgr, int input, int rate, int channels, int vocal,
-                                  int music,int id,boolean small,MobileModel mobile,boolean ultra,
+                                  int music,int id,String modelPath,boolean small,MobileModel mobile,boolean ultra,
                                   int gpu,int overlap,int segment,int threads,boolean denoise,int start,int duration)throws IOException;
 
     @Override public IBinder onBind(Intent intent) { return null; }
@@ -210,7 +209,7 @@ public final class SeparationService extends Service {
             ParcelFileDescriptor v=writer(voice); ParcelFileDescriptor m=writer(music);
             MobileModel engine=mobile?new MobileModel(this,id,opt.threads):null){
             return runNative(getAssets(),in.getFd(),rate,channels,v==null?-1:v.getFd(),m==null?-1:m.getFd(),
-                    id,small,engine,id==3||id==4,gpu,opt.overlap,
+                    id,id==0||mobile?null:Catalog.stage(this,Catalog.MODELS[id]),small,engine,id==3||id==4,gpu,opt.overlap,
                     opt.segment,opt.threads,opt.denoise,0,0);
         } finally {
             if(gpu!=0||id==4)prefs.edit().remove("gpuCrash").remove("npuCrash").commit();
@@ -320,12 +319,14 @@ public final class SeparationService extends Service {
                     if(o.model!=4)throw ex;
                     Log.w("UVR","NPU failed, retrying on CPU",ex);
                     TrackPair.prefs(this).edit().putString("npuStatus","上次未能启用 NPU，已自动转 CPU").apply();
-                    int alt=MobileModel.compatible()?3:0;
+                    int alt=MobileModel.compatible()&&Catalog.ready(this,3)?3:0;
                     mode=Options.NAMES[alt]+"（回退）";
                     frames=split(pcm,info.rate,info.channels,v,m,alt,small);
                 }
                 job.check();
-                if(o.ensemble){
+                if(o.ensemble&&mode.startsWith(Options.NAMES[0])&&!Catalog.ready(this,1)){
+                    mode+=" · 缺少 HQ 3，已跳过融合";
+                }else if(o.ensemble){
                     lo=hi;hi=lo+(end-lo)/(1+(o.output==3?1:0)+(o.dereverb?1:0));
                     String mainBackend=backend;
                     File av=v==null?null:cache("aux-v"),am=m==null?null:cache("aux-m");

@@ -198,7 +198,7 @@ struct Inference {
     ncnn::UnlockedPoolAllocator blobs;
     ncnn::PoolAllocator workspace;
     ncnn::Net net;
-    Inference(AAssetManager* assets, int id, bool half, int threads, bool gpu) {
+    Inference(AAssetManager* assets, int id, bool half, int threads, bool gpu,const std::string& file) {
         if (gpu) {
             static const bool available=ncnn::create_gpu_instance()==0 && ncnn::get_gpu_count()>0
                     && ncnn::get_default_gpu_index()>=0 && ncnn::get_gpu_info().type()<2
@@ -224,7 +224,8 @@ struct Inference {
         blobs.set_size_compare_ratio(0.f);
         workspace.set_size_compare_ratio(0.f);
         const std::string name=id==1?"hq":id==5?"kara":id==6?"hq5":id==7?"vocft":id==8?"reverb":"quick";
-        if(net.load_param(assets,(name+".param").c_str()) || net.load_model(assets,(name+".bin").c_str()))
+        if(net.load_param(assets,(name+".param").c_str()) ||
+            (id==0 ? net.load_model(assets,"quick.bin") : net.load_model(file.c_str())))
             throw runtime_error("模型加载失败，请检查安装包或可用内存");
     }
     ncnn::Mat run(const ncnn::Mat& input) {
@@ -244,7 +245,7 @@ int16_t toShort(float x) {
 #include "mobile.h"
 
 int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,int ch,
-                 int vocals,int music,int id,bool small,jobject mobile,bool ultra,
+                 int vocals,int music,int id,const std::string& file,bool small,jobject mobile,bool ultra,
                  int gpuMode,int blend,int segment,int threads,bool denoise,int start,int duration) {
     jmethodID progress=env->GetMethodID(env->GetObjectClass(job),"onFrames","(JJ)Z");
     jmethodID backend=env->GetMethodID(env->GetObjectClass(job),"onGpu","(Z)V");
@@ -270,7 +271,7 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
     std::unique_ptr<MobileWindow> window;
     std::unique_ptr<Inference> model;
     if(mobile) window=std::make_unique<MobileWindow>(env,mobile,ultra);
-    auto load=[&](bool gpu) { return std::make_unique<Inference>(assets,id,!gpu && half,threads,gpu); };
+    auto load=[&](bool gpu) { return std::make_unique<Inference>(assets,id,!gpu && half,threads,gpu,file); };
     bool gpu=false;
     int overlap;
     if(window) overlap=window->size()*(blend>0?blend:ultra?25:12)/100;
@@ -376,13 +377,19 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env,jobject job,jobject mgr,
-        jint input,jint sr,jint ch,jint vocals,jint music,jint id,jboolean small,
+        jint input,jint sr,jint ch,jint vocals,jint music,jint id,jstring path,jboolean small,
         jobject mobile,jboolean ultra,jint gpu,jint overlap,jint segment,jint threads,
         jboolean denoise,jint start,jint duration) {
     try {
         static const int configured=setenv("KMP_AFFINITY","disabled",1);
         (void)configured;
-        return separate(env,job,AAssetManager_fromJava(env,mgr),input,sr,ch,vocals,music,id,small,
+        std::string file;
+        if(path){
+            const char* p=env->GetStringUTFChars(path,nullptr);
+            if(!p)return -1;
+            file=p;env->ReleaseStringUTFChars(path,p);
+        }
+        return separate(env,job,AAssetManager_fromJava(env,mgr),input,sr,ch,vocals,music,id,file,small,
             mobile,ultra,gpu,overlap,segment,threads,denoise,start,duration);
     } catch (const std::bad_alloc&) {
         env->ThrowNew(env->FindClass("java/io/IOException"),"可用内存不足，请关闭其他应用并使用快速模式");

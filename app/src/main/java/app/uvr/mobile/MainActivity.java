@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
     private ArrayList<String> batchNames=new ArrayList<>();
     boolean visible;
     private int pitch;
+    void showTransfer(){render();scroll.post(()->scroll.scrollTo(0,0));}
     void refresh(){
         int y=scroll.getScrollY();
         render();scroll.post(()->scroll.scrollTo(0,y));
@@ -277,6 +278,10 @@ public final class MainActivity extends Activity {
             else toast("尚未授权安装，可在软件更新中重试");return;
         }
         if(status!=RESULT_OK||data==null)return;
+        if(code==71&&data.getData()!=null){
+            int id=prefs.getInt("importId",0);
+            Models.start(this,id,data.getData(),id!=0);showTransfer();return;
+        }
         if(code!=PICK)return;
         ArrayList<Uri> items=new ArrayList<>();ClipData clip=data.getClipData();
         if(clip!=null)for(int i=0;i<clip.getItemCount();i++){
@@ -332,6 +337,12 @@ public final class MainActivity extends Activity {
     }
     private void start() {
         if (busy() || input==null || loading) return;
+        int missing=Catalog.missing(this,new Options(this));
+        if(missing>0){
+            new AlertDialog.Builder(this).setTitle("需要"+Catalog.name(missing)+"模型")
+                .setMessage("当前设置需要额外模型，安装后即可离线使用。")
+                .setPositiveButton("模型管理",(d,k)->page(2)).setNegativeButton("取消",null).show();return;
+        }
         preview.release(true);
         if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 !=PackageManager.PERMISSION_GRANTED && !TrackPair.prefs(this).getBoolean("asked",false)) {
@@ -399,7 +410,7 @@ public final class MainActivity extends Activity {
             ui.add(heading,ui.icon("shield",MINT),16,16,0);
             ui.gap(heading,4);
             ui.add(heading,ui.txt("本机离线",12,MINT,false),W,W,0);
-            ui.add(card,ui.icon("wave",MINT),F,prefs.getBoolean("dense",prefs.getBoolean("compact",false))?42:86,10);
+            ui.add(card,ui.icon("wave",MINT),F,prefs.getBoolean("dense",Updates.compact(prefs))?42:86,10);
             ui.add(card,ui.button("选择音频","plus",MINT,BRAND,v->pick()),10);
             ui.add(card,ui.center(ui.txt("MP3  ·  WAV  ·  FLAC  ·  M4A   /   支持多选",12,SUBTLE,false)),13);
         } else {
@@ -433,17 +444,17 @@ public final class MainActivity extends Activity {
             }
         }
         String[] desc={"MDX-Net 1","Inst HQ 3","Standard · CPU","RoFormer · CPU","Ultra · Hexagon","KARA","MDX-Net · 伴奏优先","MDX-Net · 人声优先"};
-        studio.row("分离模型",Options.NAMES[o.model],desc[o.model]+(o.ensemble?" + 融合":"")+(o.dereverb?" + 去混响":"")+"   ·   全部内置",()->page(2));
+        studio.row("分离模型",Options.NAMES[o.model],desc[o.model]+(o.ensemble?" + 融合":"")+(o.dereverb?" + 去混响":"")+"   ·   模型管理",()->page(2));
         studio.row("导出设置",o.summary(),Options.OUTPUT[o.output]+"   ·   "+o.estimate(batch.size()>1?0:duration,o.keep),()->page(3));
         LinearLayout r=ui.add(body,ui.row(),9);
         TextView pro=ui.flex(r,ui.txt("专业参数",14,GREEN,true));pro.setMinimumHeight(ui.dp(44));
         ui.action(pro,null,v->page(4));
         TextView path=ui.add(r,ui.txt(o.path,13,MUTE,false),W,W,0);ui.action(path,null,v->page(3));
         if(Updates.available(this)!=null)studio.row("新版可用","查看","已发现 GitHub 正式版",()->page(5));
-        String msg=prefs.getString("bulletin",""),id=prefs.getString("bulletinId","");
+        String msg=Updates.bulletin(prefs),id=prefs.getString("bulletinId","");
         if(!msg.isEmpty()&&prefs.getBoolean("announcements",true)&&!id.equals(prefs.getString("dismiss",""))){
             LinearLayout note=ui.add(body,ui.row(),8);note.setBackground(ui.bg(PALE,15,0));ui.pad(note,14,11);
-            TextView b=ui.flex(note,ui.txt("公告   "+msg,13,INK,false));ui.action(b,null,v->page(5));ui.gap(note,8);
+            TextView b=ui.flex(note,ui.txt(NoticeCodec.label(prefs.getInt("newsKind",0))+"   "+msg,13,INK,false));ui.action(b,null,v->page(5));ui.gap(note,8);
             TextView hide=ui.add(note,ui.txt("知道了",13,GREEN,true),W,40,0);
             ui.action(hide,null,v->{prefs.edit().putString("dismiss",id).apply();refresh();});
         }
@@ -629,10 +640,10 @@ public final class MainActivity extends Activity {
         }
     }
     void about() {
-        new AlertDialog.Builder(this).setTitle("UVR 分轨  2.1.0")
+        new AlertDialog.Builder(this).setTitle("UVR 分轨  "+Updates.VERSION)
                 .setMessage("在本机将一首音频拆成人声与伴奏。支持系统能解码的单声道、双声道文件。\n\n"
                         +"快速模式使用 UVR MDX-Net 1。高质量模式使用 Inst HQ 3，计算量较大。分离效果受录音、混响和编曲影响。\n\n"
-                        +"默认 M4A 192 kbps，两轨约 2.9 MB/分钟。处理时还需要临时空间。自动更新会访问 GitHub 和第三方备用线路，可在软件更新中更改或关闭。试听时可拖动进度条，切换音轨会保留播放位置。\n\n"
+                        +"默认 M4A 192 kbps，两轨约 2.9 MB/分钟。处理时还需要临时空间。模型下载和更新会访问 GitHub 和第三方备用线路，可在软件更新中更改或关闭。试听时可拖动进度条，切换音轨会保留播放位置。\n\n"
                         +"独立 Android 版本。感谢 Ultimate Vocal Remover、Anjok07、KUIELab 和项目贡献者。")
                 .setNegativeButton("开源许可",(d,w)->credits()).setPositiveButton("知道了",null).show();
     }
