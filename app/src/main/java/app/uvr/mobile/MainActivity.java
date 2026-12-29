@@ -320,6 +320,10 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();visible=true;}
     @Override protected void onPause(){visible=false;super.onPause();}
+    @Override public void onTrimMemory(int level){
+        super.onTrimMemory(level);
+        if(level>=TRIM_MEMORY_RUNNING_LOW&&level!=TRIM_MEMORY_UI_HIDDEN)SeparationService.trimModels();
+    }
     @Override protected void onStart() { super.onStart(); main.post(tick); }
     @Override protected void onStop() {
         main.removeCallbacks(tick);
@@ -500,6 +504,7 @@ public final class MainActivity extends Activity {
     }
 
     private void home() {
+        if(input!=null&&!loading)SeparationService.warm(this);
         org.json.JSONObject config=Control.get(this);
         String banner=config.optString("banner").trim();
         if(!banner.isEmpty()){TextView tip=ui.add(body,ui.txt(banner,14,GREEN,true),7);ui.pad(tip,14,10);tip.setBackground(ui.bg(PALE,13,0));}

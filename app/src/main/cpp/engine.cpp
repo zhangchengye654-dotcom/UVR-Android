@@ -13,6 +13,9 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
+#include <cstdio>
+#include "pipelinecache.h"
 #include <stdexcept>
 #include <vector>
 #include "net.h"
@@ -194,11 +197,89 @@ public:
     }
 };
 
+using Clock=std::chrono::steady_clock;
+long long elapsedMs(Clock::time_point start) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
+}
+int threadCount(int requested) {
+    return requested==0 ? std::clamp(ncnn::get_big_cpu_count(),2,4) : std::clamp(requested,1,6);
+}
+bool useHalf(int id) {
+#ifdef __aarch64__
+    return (id==0||id==5) && ncnn::cpu_support_arm_asimdhp();
+#else
+    return false;
+#endif
+}
+void configure() {
+    static const int configured=setenv("KMP_AFFINITY","disabled",1);
+    (void)configured;
+}
+
+// Retain weights, not sample or activation buffers. Only the separation worker
+// extracts. The Vulkan loader publishes a complete net before transferring ownership.
+struct Identity {
+    int id,threads;
+    ino_t inode=0;
+    explicit Identity(int model,int n,const std::string& path):id(model),threads(n) {
+        if(id!=0) {
+            struct stat st{};
+            if(path.empty() || stat(path.c_str(),&st)) throw runtime_error("模型文件已移除");
+            inode=st.st_ino;
+        }
+    }
+    bool operator==(const Identity& b) const {
+        return id==b.id && threads==b.threads && inode==b.inode;
+    }
+};
+
+// The cache lives in this app's private code cache. ncnn verifies driver UUID,
+// shaders and format. Never accept an imported model as a pipeline cache.
+struct Pipelines {
+    std::unique_ptr<ncnn::PipelineCache> cache;
+    std::string path;
+    bool restored=false;
+    static constexpr size_t limit=16*1024*1024;
+    void open(ncnn::Option& opt,const std::string& directory,int id) {
+        auto* dev=ncnn::get_gpu_device();
+        if(!dev||!dev->is_valid())throw runtime_error("Vulkan 设备不可用");
+        if(directory.empty()||dev->info.bug_corrupted_online_pipeline_cache())return;
+        path=directory+"/mdx-231-"+std::to_string(id)+".vk";
+        cache=std::make_unique<ncnn::PipelineCache>(dev);
+        struct stat st{};
+        if(!stat(path.c_str(),&st)) {
+            if(st.st_size>0 && size_t(st.st_size)<=limit && cache->load_cache(path.c_str())==0)
+                restored=true;
+            else unlink(path.c_str());
+        }
+        opt.pipeline_cache=cache.get();
+    }
+    void save() noexcept {
+        if(!cache||restored)return;
+        try {
+            vector<unsigned char> data;
+            if(cache->save_cache(data)!=0||data.empty()||data.size()>limit)return;
+            auto tmp=path+".tmp";
+            if(FILE* fp=fopen(tmp.c_str(),"wb")) {
+                bool ok=fwrite(data.data(),1,data.size(),fp)==data.size();
+                if(fclose(fp)!=0||!ok||rename(tmp.c_str(),path.c_str())!=0)unlink(tmp.c_str());
+            }
+        }catch(...){ /* Saving compiled shaders is optional. */ }
+    }
+};
+
 struct Inference {
+    Identity key;
+    bool gpu,half;
+    int verifiedMode=0,verifiedSteps=0;
+    bool verifiedDenoise=false;
+    Pipelines pipelines;
     ncnn::UnlockedPoolAllocator blobs;
     ncnn::PoolAllocator workspace;
     ncnn::Net net;
-    Inference(AAssetManager* assets, int id, bool half, int threads, bool gpu,const std::string& file) {
+    Inference(AAssetManager* assets,const Identity& identity,bool fp16,bool vulkan,
+              const std::string& file,const std::string& cacheDir=""):key(identity),gpu(vulkan),half(fp16) {
+        int id=key.id,threads=key.threads;
         if (gpu) {
             static const bool available=ncnn::create_gpu_instance()==0 && ncnn::get_gpu_count()>0
                     && ncnn::get_default_gpu_index()>=0 && ncnn::get_gpu_info().type()<2
@@ -213,6 +294,7 @@ struct Inference {
         opt.use_bf16_storage = false;
         opt.use_vulkan_compute = gpu;
         if(gpu) {
+            pipelines.open(opt,cacheDir,id);
             opt.use_fp16_packed=opt.use_fp16_storage=true;
             opt.use_fp16_arithmetic=false;
         }
@@ -227,6 +309,8 @@ struct Inference {
         if(net.load_param(assets,(name+".param").c_str()) ||
             (id==0 ? net.load_model(assets,"quick.bin") : net.load_model(file.c_str())))
             throw runtime_error("模型加载失败，请检查安装包或可用内存");
+        if(gpu&&!net.opt.use_vulkan_compute)throw runtime_error("GPU 初始化失败");
+        if(gpu)pipelines.save();
     }
     ncnn::Mat run(const ncnn::Mat& input) {
         ncnn::Mat y;
@@ -237,6 +321,69 @@ struct Inference {
         return y;
     }
 };
+
+using Engine=std::unique_ptr<Inference>;
+
+class ModelSlots {
+    std::mutex lock;
+    Engine cpu,accelerator;
+    unsigned generation=0;
+public:
+    bool hasVulkan(const Identity& key) {
+        std::lock_guard<std::mutex> g(lock);
+        return accelerator&&accelerator->key==key;
+    }
+    Engine take(const Identity& key,bool gpu) {
+        std::lock_guard<std::mutex> g(lock);
+        auto& slot=gpu?accelerator:cpu;
+        return slot && slot->key==key ? std::move(slot) : nullptr;
+    }
+    void put(Engine net) {
+        if(!net)return;
+        net->blobs.clear();
+        net->workspace.clear();
+        Engine old;
+        {
+            std::lock_guard<std::mutex> g(lock);
+            auto& slot=net->gpu?accelerator:cpu;
+            old=std::move(slot);
+            slot=std::move(net);
+        }
+    }
+    void clear() {
+        Engine a,b;
+        {
+            std::lock_guard<std::mutex> g(lock);
+            ++generation;
+            a=std::move(cpu);b=std::move(accelerator);
+        }
+    }
+    // A model that is still compiling must not reappear after memory pressure.
+    bool prepare(AAssetManager* assets,const Identity& key,const std::string& file,bool gpu,const std::string& cacheDir) {
+        Engine old;
+        unsigned ticket;
+        {
+            std::lock_guard<std::mutex> g(lock);
+            ticket=generation;
+            auto& slot=gpu?accelerator:cpu;
+            if(slot&&slot->key==key)return true;
+            old=std::move(slot);
+        }
+        old.reset();
+        auto start=Clock::now();
+        Engine ready=std::make_unique<Inference>(assets,key,!gpu&&useHalf(key.id),gpu,file,cacheDir);
+        __android_log_print(ANDROID_LOG_INFO,"UVR","MDX prepare id=%d gpu=%d shaderCache=%d load=%lldms",
+                key.id,gpu,ready->pipelines.restored,elapsedMs(start));
+        std::lock_guard<std::mutex> g(lock);
+        if(generation!=ticket)return false;
+        auto& slot=gpu?accelerator:cpu;
+        if(!slot)slot=std::move(ready);
+        return true;
+    }
+};
+// Released by the Android worker. Avoid static destructors accessing an
+// already destroyed Vulkan driver during process teardown.
+ModelSlots& slots(){static auto* s=new ModelSlots;return *s;}
 
 int16_t toShort(float x) {
     return int16_t(lrintf(std::clamp(x*32768.f, -32768.f, 32767.f)));
@@ -249,7 +396,11 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
                  int gpuMode,int blend,int segment,int threads,bool denoise,int start,int duration,int64_t resume) {
     jmethodID progress=env->GetMethodID(env->GetObjectClass(job),"onFrames","(JJ)Z");
     jmethodID backend=env->GetMethodID(env->GetObjectClass(job),"onGpu","(Z)V");
-    if(!progress || !backend || !assets) throw runtime_error("初始化失败");
+    jmethodID mdxEvent=env->GetMethodID(env->GetObjectClass(job),"onMdxEvent","(IJ)Z");
+    auto stage=[&](int event,long long millis) {
+        return env->CallBooleanMethod(job,mdxEvent,jint(event),jlong(millis)) && !env->ExceptionCheck();
+    };
+    if(!progress || !backend || !mdxEvent || !assets) throw runtime_error("初始化失败");
     const bool hq=id==1||id>=6, residualVocal=id==1||id==6||id==8;
     const int fft=id==6?5120:id==7?7680:6144, trim=fft/2;
     const float compensation=id==1?1.022f:id==5||id==8?1.035f:id==6?1.01f:id==7?1.021f:1.03f;
@@ -263,16 +414,14 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
     const int bins=id==6?2560:hq?3072:2048;
     const int maxSteps=small ? (hq?64:96) : segment>0 ? std::clamp(segment,64,256) : (hq?96:128);
     const int pad=mobile?0:trim;
-    threads=threads==0 ? std::clamp(ncnn::get_big_cpu_count(),2,4) : std::clamp(threads,1,6);
-    bool half=false;
-#ifdef __aarch64__
-    half=!hq && ncnn::cpu_support_arm_asimdhp();
-#endif
+    threads=threadCount(threads);
+    bool half=useHalf(id);
     std::unique_ptr<MobileWindow> window;
-    std::unique_ptr<Inference> model;
+    Engine model;
     if(mobile) window=std::make_unique<MobileWindow>(env,mobile,ultra);
-    auto load=[&](bool gpu) { return std::make_unique<Inference>(assets,id,!gpu && half,threads,gpu,file); };
-    bool gpu=false;
+    const Identity key(mobile?0:id,threads,file);
+    auto loadCpu=[&](bool fp16) { return std::make_unique<Inference>(assets,key,fp16,false,file); };
+    bool gpu=false,tested=gpuMode==0||small;
     int overlap;
     if(window) overlap=window->size()*(blend>0?blend:ultra?25:12)/100;
     else if(blend>0) overlap=((maxSteps-1)*hop-2*trim)*blend/100;
@@ -328,24 +477,55 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
                 if(!std::all_of(dest.begin(),dest.end(),[](float y){return std::isfinite(y);}))
                     throw runtime_error("推理返回无效数据，请切换模型");
             };
-            // Check the first non-silent GPU window against the CPU before retaining
-            // this backend. Free one allocator before constructing the other.
-            if(!model && gpuMode!=0 && !small) {
-                using Clock=std::chrono::steady_clock;
-                model=load(false);
-                auto begin=Clock::now();
-                try { evaluate(primary); }
-                catch(const std::exception&) {
-                    half=false; model.reset(); model=load(false); evaluate(primary);
+            // A cold Vulkan driver can take seconds to compile. Do real CPU
+            // work meanwhile. Only promote a candidate after comparing its
+            // output and time with the CPU on exactly the same window.
+            auto begin=Clock::now();
+            bool first=!model;
+            bool reused=false;
+            Engine candidate;
+            if(!tested) {
+                candidate=slots().take(key,true);
+                if(candidate&&candidate->verifiedMode==gpuMode&&candidate->verifiedSteps==steps
+                        &&candidate->verifiedDenoise==denoise){
+                    model=std::move(candidate);
+                    gpu=true;tested=true;reused=true;
+                    env->CallVoidMethod(job,backend,jboolean(true));
                 }
-                auto cpuTime=Clock::now()-begin;
-                model.reset();
-                if(!notify(pos)) return 0;
+            }
+            if(!model) {
+                model=slots().take(key,false);
+                reused=bool(model);
+                if(!model)model=loadCpu(half);
+                half=model->half;
+            }
+            if(first&&!stage(reused?1:0,elapsedMs(begin)))return 0;
+            auto cpuStart=Clock::now();
+            try { evaluate(primary); }
+            catch(const std::exception&) {
+                if(!gpu&&!half)throw;
+                half=false;gpu=false;tested=true;candidate.reset();
+                model.reset();model=loadCpu(false);
+                env->CallVoidMethod(job,backend,jboolean(false));
+                evaluate(primary);
+            }
+            auto cpuTime=Clock::now()-cpuStart;
+            if(first){
+                auto compute=std::chrono::duration_cast<std::chrono::milliseconds>(cpuTime).count();
+                __android_log_print(ANDROID_LOG_INFO,"UVR","MDX id=%d gpu=%d reused=%d acquire=%lldms first=%lldms",
+                        id,gpu,reused,elapsedMs(begin)-(long long)compute,(long long)compute);
+                if(!stage(2,compute))return 0;
+            }
+            if(candidate&&!tested) {
+                if(!stage(3,0))return 0;
+                auto probe=Clock::now();
+                auto cpu=std::move(model);
+                cpu->blobs.clear();cpu->workspace.clear();
+                model=std::move(candidate);tested=true;
                 try {
-                    model=load(true);
                     vector<float> test;
-                    begin=Clock::now(); evaluate(test);
-                    auto gpuTime=Clock::now()-begin;
+                    auto t=Clock::now();evaluate(test);
+                    auto gpuTime=Clock::now()-t;
                     double power=1e-7,err=0;
                     for(size_t i=0;i<test.size();++i) {
                         double diff=test[i]-primary[i];
@@ -354,17 +534,11 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
                     gpu=err/power<.005 && (gpuMode==2 || gpuTime<cpuTime);
                     __android_log_print(ANDROID_LOG_INFO,"UVR","Vulkan relative MSE %.7f, selected %d",err/power,gpu);
                 } catch(const std::exception&) { gpu=false; }
-                if(!gpu) { model.reset(); model=load(false); }
+                if(gpu) {
+                    model->verifiedMode=gpuMode;model->verifiedSteps=steps;model->verifiedDenoise=denoise;
+                }else model=std::move(cpu);
                 env->CallVoidMethod(job,backend,jboolean(gpu));
-            } else {
-                if(!model) model=load(false);
-                try { evaluate(primary); }
-                catch(const std::exception&) {
-                    if(!gpu && !half) throw;
-                    half=false; gpu=false; model.reset(); model=load(false);
-                    env->CallVoidMethod(job,backend,jboolean(false));
-                    evaluate(primary);
-                }
+                if(!stage(4,elapsedMs(probe)))return 0;
             }
         }
         for(int i=0;i<int(tail.size()/2);++i) {
@@ -393,9 +567,46 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
         pos+=advance;
         if(!notify(pos)) return 0;
     }
+    if(!small&&model)slots().put(std::move(model));
     return audio.frames;
 }
 }  // namespace
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_uvr_mobile_SeparationService_prepareMdx(JNIEnv* env,jclass,jobject mgr,jint id,
+        jstring path,jint threads,jboolean gpu,jstring dir) {
+    try {
+        configure();
+        auto decode=[&](jstring s){
+            if(!s)return std::string();
+            const char* p=env->GetStringUTFChars(s,nullptr);
+            if(!p)throw std::bad_alloc();
+            std::string text(p);env->ReleaseStringUTFChars(s,p);
+            return text;
+        };
+        auto* assets=AAssetManager_fromJava(env,mgr);
+        if(!assets || (id!=0&&id!=1&&(id<5||id>8)))return JNI_FALSE;
+        auto file=decode(path);
+        return slots().prepare(assets,Identity(id,threadCount(threads),file),file,gpu,decode(dir));
+    }catch(...){return JNI_FALSE;}
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_uvr_mobile_SeparationService_hasVulkan(JNIEnv* env,jclass,jint id,jint threads,jstring path) {
+    try {
+        configure();
+        std::string name;
+        if(path) {
+            const char* p=env->GetStringUTFChars(path,nullptr);
+            if(!p)return JNI_FALSE;
+            name=p;env->ReleaseStringUTFChars(path,p);
+        }
+        return slots().hasVulkan(Identity(id,threadCount(threads),name));
+    }catch(...){return JNI_FALSE;}
+}
+extern "C" JNIEXPORT void JNICALL
+Java_app_uvr_mobile_SeparationService_releaseMdx(JNIEnv*,jclass) {
+    slots().clear();
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env,jobject job,jobject mgr,
@@ -403,8 +614,7 @@ Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env,jobject job,jobject 
         jobject mobile,jboolean ultra,jint gpu,jint overlap,jint segment,jint threads,
         jboolean denoise,jint start,jint duration,jlong resume) {
     try {
-        static const int configured=setenv("KMP_AFFINITY","disabled",1);
-        (void)configured;
+        configure();
         std::string file;
         if(path){
             const char* p=env->GetStringUTFChars(path,nullptr);

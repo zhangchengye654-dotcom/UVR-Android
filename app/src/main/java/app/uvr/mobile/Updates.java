@@ -16,7 +16,7 @@ import org.json.*;
 import static app.uvr.mobile.Catalog.*;
 
 final class Updates {
-    static final String VERSION="2.3.0";
+    static final String VERSION="2.3.1";
     static final long PERIOD=12*3600000L;
     static final int JOB=203;
     static final AtomicBoolean checking=new AtomicBoolean();

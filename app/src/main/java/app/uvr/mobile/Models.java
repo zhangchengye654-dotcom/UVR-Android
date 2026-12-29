@@ -7,7 +7,7 @@ import java.io.*;
 import static app.uvr.mobile.Catalog.*;
 import static app.uvr.mobile.Downloads.*;
 
-/** Only the public, immutable offline bundle goes through download mirrors. */
+/** Downloads use release assets. Offline bundle imports stay on the device. */
 final class Models {
     static final String[] ROUTES={"自动测速","备用 1","备用 2","GitHub 直连"};
     static volatile int downloading;

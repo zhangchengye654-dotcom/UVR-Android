@@ -11,7 +11,7 @@ import java.util.concurrent.*;
 import java.util.function.*;
 import org.json.*;
 
-/** Independently verified ranges. The fallback offset is only used for pinned legacy assets. */
+/** Independently verified ranges of one download. */
 final class Pipe {
     static final Set<HttpURLConnection> live=ConcurrentHashMap.newKeySet();
     static void abort(){
@@ -21,7 +21,6 @@ final class Pipe {
     final Context c;final String url,hash;final File tmp;
     final BooleanSupplier stopped;final Consumer<String> update;
     long size;String validator;
-    long offset,container;
     int concurrency;
     // Discard redirect targets with this transfer. An expired target is resolved afresh.
     final ConcurrentHashMap<String,String> redirects=new ConcurrentHashMap<>();
@@ -89,16 +88,16 @@ final class Pipe {
         guard();
         String original=lines.get(index)+url,target=redirects.get(original);
         HttpURLConnection connection;
-        try{connection=Routes.open(target==null?original:target,offset+first,offset+last,false,validator);}
+        try{connection=Routes.open(target==null?original:target,first,last,false,validator);}
         catch(IOException expired){
             if(target==null)throw expired;
             redirects.remove(original,target);guard();
-            connection=Routes.open(original,offset+first,offset+last,false,validator);
+            connection=Routes.open(original,first,last,false,validator);
         }
         final HttpURLConnection h=connection;
         live.add(h);
         try{
-            String exact="bytes "+(first+offset)+"-"+(last+offset)+"/"+(container==0?size:container);
+            String exact="bytes "+first+"-"+last+"/"+size;
             if(h.getResponseCode()!=206||!exact.equals(h.getHeaderField("Content-Range"))||
                     h.getContentLengthLong()>=0&&h.getContentLengthLong()!=last-first+1)
                 throw new IOException("线路不支持精确分段");
@@ -117,7 +116,7 @@ final class Pipe {
     }
     void transfer(JSONArray blocks)throws IOException{
         guard();
-        if(container==0&&lines.size()>1&&!ranked){
+        if(lines.size()>1&&!ranked){
             update.accept("比较候选线路…");lines=Routes.rank(c,lines,url,size,false);
         }
         int[] ids=new int[lines.size()];for(int i=0;i<ids.length;i++)ids[i]=i;
@@ -127,7 +126,7 @@ final class Pipe {
             try{t.start(concurrency);}
             catch(IOException e){
                 guard();
-                if(container>0||"可用空间不足".equals(e.getMessage())||t.count.get()>0&&validator==null)throw e;
+                if("可用空间不足".equals(e.getMessage())||t.count.get()>0&&validator==null)throw e;
                 for(String line:lines){
                     try{sequential(line);return;}catch(IOException ignored){guard();}
                 }
@@ -156,7 +155,6 @@ final class Pipe {
     }
     void sequential(String line)throws IOException{
         guard();
-        if(container!=0)throw new IOException("旧模型库只允许分段读取");
         HttpURLConnection h=Routes.open(line+url,-1,-1,false,null);
         live.add(h);
         try{

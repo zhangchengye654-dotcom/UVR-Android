@@ -2,11 +2,13 @@
 
 手机本地分离人声、伴奏，也可以分成主唱、和声、伴奏三轨。**内置快速模型，另外 8 项模型和功能可按需安装**，首次启动即可断网分离。支持 Android 10 或更高版本的 64 位设备（arm64-v8a、x86_64）。
 
-**[下载 v2.3.0 安装包](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.3.0/UVR-Android-2.3.0-universal.apk)**　·　[发布说明和 SHA-256](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.3.0)
+**[下载 v2.3.1 安装包](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.3.1/UVR-Android-2.3.1-universal.apk)**　·　[发布说明和 SHA-256](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.3.1)
 
-[备用 1](https://gh-proxy.com/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.3.0/UVR-Android-2.3.0-universal.apk)　·　[备用 2](https://ghproxy.net/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.3.0/UVR-Android-2.3.0-universal.apk)。两条备用线路均为第三方服务。请核对发布页的 SHA-256。
+[备用 1](https://gh-proxy.com/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.3.1/UVR-Android-2.3.1-universal.apk)　·　[备用 2](https://ghproxy.net/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.3.1/UVR-Android-2.3.1-universal.apk)。两条备用线路均为第三方服务。请核对发布页的 SHA-256。
 
-完整包约 46.45 MB。2.2.0 可在「我的 → 软件更新」获取约 15.02 MB 的增量更新。首次安装或更早版本请下载 `universal.apk`，直接覆盖安装。保留原有记录和已提取且兼容的模型。首次使用时，点击「分离模型」可安装其他模型，也可从手机中保存的 [2.1.1 完整安装包](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.1.1/UVR-Android-2.1.1-universal.apk) 导入。无需安装旧版。
+完整包约 46.47 MB。**2.3.0 和 2.2.0** 可在「我的 → 软件更新」获取约 15.04 MB 的增量更新。首次安装或更早版本请下载 `universal.apk`，直接覆盖安装。原有记录和已安装的兼容模型会保留。
+
+**旧版模型下载提醒**　2.1.0 和 2.1.1 的全模型安装包已停止提供，历史版本说明仍保留。2.2.0 用户请先升级再下载模型。如果手机里已保存 2.1.1 完整包，仍可离线导入，无需安装旧版。
 
 <p>
   <img src="docs/home.png" width="30%" alt="选择音频">
@@ -21,6 +23,12 @@
 3. 点「多模型同步试听」，选 2～4 个已安装模型，指定同一片段（10、15、30 或 60 秒）。播放时点选其他模型的音轨可在相同位置切换。选定后可直接处理全曲。试听结果也会保存。
 4. 选好后点「开始分离」。允许通知可以在后台查看进度。批量任务按顺序执行，取消或异常时保留已经完成的文件。
 5. 在完成页切换音轨、拖动进度条、变速变调或循环试听。混音可调各轨音量并另存为一个文件。速度和音调仅影响试听。记录保留最近 30 次导出。
+
+## 2.3.1 的模型加载
+
+选好音频后，应用会提前加载快速、Voc FT、Inst HQ 等 MDX 模型。连续使用相同模型和参数时会复用已加载的模型，空闲约 3 分钟或内存紧张时释放。模型权重没有改变。
+
+首次使用 Vulkan 时，CPU 可以先开始分离。打开「我的 → 性能中心」查看[上次 MDX 分离的耗时](docs/mdx-load.png)，区分解码、模型加载或复用、首段推理与 GPU 准备时间。后台准备与分离可能同时进行。点「清除模型预热记录」可以释放预热模型并重置测速选择，保留音频与下载文件。
 
 ## 2.3.0 的分离与个性化
 
@@ -65,7 +73,7 @@
 
 - [UVR 6.0.3 目录](https://github.com/Anjok07/ultimatevocalremovergui/blob/v6.0.3/uvr6/data/model_catalog.json)中的六款 MDX 模型使用 ncnn 运行，原始文件来自 [UVR 模型库](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models)。此应用仅包含表内模型。
 - [移动模型](https://github.com/cwuom/NeriPlayer/releases/tag/vocal-separation-v4)来自 cwuom。Ultra 权重遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。Standard、Ultra CPU、Ultra NPU 分别约 27、109、210 MB。安装后可以离线使用，点选已安装的模型可移除。
-- 「专业参数」的 Vulkan 仅用于 MDX。自动测速会在第一段对比 CPU 和 GPU 的输出与耗时。短音频可能受 GPU 启动开销影响。移动模型的 CPU 版使用 ExecuTorch。
+- 「专业参数」的 Vulkan 仅用于 MDX。自动模式在 GPU 就绪后对比 CPU 和 GPU 的输出与耗时，CPU 更快时记住选择 24 小时。短音频可能全程使用 CPU。移动模型的 CPU 版使用 ExecuTorch。
 - 骁龙 NPU 为试验功能。Android 12+ 的 ARM64 骁龙设备可尝试，包括 SM8975 和 iQOO 16。基于 [NVS](https://github.com/cwuom/neri-vocal-separation/tree/main/npu) 和 [ggml b13758](https://github.com/ggml-org/llama.cpp/releases/tag/b13758)，内置 v73、v75、v79、v81、v85。实际可用性由系统驱动决定。独立进程初始化或推理失败后自动用 CPU 重试。请以结果页的「NPU · Hexagon」或实际 CPU 模型名称为准。未在实体手机验证加速。
 - 分离有残留时，先试「重叠 25%」，再比较「双模型融合」或「MDX 双向降噪」。它们会增加耗时，并非每首歌都会改善。强混响、叠唱、电音和密集乐器仍可能出现串音、缺损或金属声。
 
@@ -77,7 +85,7 @@
 - 模型管理默认比较 GitHub 直连、gh-proxy.com、ghproxy.net 的响应。自动模式中，失败分块会换线重试。也可固定一条线路。
 - 「高速多线程下载」同时控制模型、软件更新和增量包。默认计费网络 2 条、其他网络 4 条，可手动选 1、2、4、6、8 条。小文件会自动减少并行连接。连接越多未必越快，遇到限速可以减少连接。
 - 点「暂停下载」，再点对应模型或更新即可续传。即使切换线路或调整连接数，也能保留已完成的部分。完成后校验 SHA-256。清理模型或更新缓存不会删除导出的音频。
-- 优先下载 [独立模型文件](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.3.0)，校验分块并尝试只重下受损部分。必要时按精确字节范围从 2.1.1 完整包获取。也可导入相应的模型原文件。
+- 直接下载 [独立模型文件](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.3.0)，校验分块并尝试只重下受损部分。也可导入相应的模型原文件。
 
 ## 联网和更新
 

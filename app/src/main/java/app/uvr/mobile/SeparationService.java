@@ -21,9 +21,100 @@ public final class SeparationService extends Service {
     private static final int ID=77;
     // Keep the OpenMP caller alive across jobs. Re-registering a new root thread
     // after the previous one exits can reinitialise libomp affinity on Android.
-    private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(
+    private static final ScheduledExecutorService WORKER=Executors.newSingleThreadScheduledExecutor(
             r->new Thread(r,"uvr-worker"));
     static volatile Session current;
+    private static final ExecutorService GPU_LOADER=Executors.newSingleThreadExecutor(
+            r->new Thread(r,"uvr-vulkan"));
+    private static volatile Future<Boolean> preparing;
+    private static int compilingId=-1,compilingThreads;
+    private static boolean checkedCrash,loaded;
+    private static ScheduledFuture<?> eviction;
+    private static final long KEEP_SECONDS=180;
+    private static native boolean prepareMdx(AssetManager mgr,int model,String path,int threads,boolean gpu,String codeCache);
+    private static native void releaseMdx();
+    private static native boolean hasVulkan(int model,int threads,String path);
+    private static void initLibrary(){
+        if(!loaded){System.loadLibrary("uvr");loaded=true;}
+    }
+    private static boolean constrained(Context c){
+        ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
+        c.getSystemService(ActivityManager.class).getMemoryInfo(m);
+        return m.lowMemory||m.availMem<1100L*1048576||m.totalMem<3000L*1048576;
+    }
+    private static void clearIdle(){
+        if(eviction!=null)eviction.cancel(false);
+        if(loaded)releaseMdx();
+    }
+    private static void scheduleEviction(){
+        if(eviction!=null)eviction.cancel(false);
+        eviction=WORKER.schedule(SeparationService::clearIdle,KEEP_SECONDS,TimeUnit.SECONDS);
+    }
+    static void trimModels(){WORKER.execute(SeparationService::clearIdle);}
+    @Override public void onTrimMemory(int level){
+        super.onTrimMemory(level);
+        if(level>=TRIM_MEMORY_RUNNING_LOW&&level!=TRIM_MEMORY_UI_HIDDEN)trimModels();
+    }
+    // Warm CPU weights only after the user has chosen a file. All CPU net
+    // construction and extraction use the same long-lived OpenMP root.
+    static void warm(Context source){
+        Context app=source.getApplicationContext();
+        WORKER.execute(()->{
+            if(current!=null&&!current.done)return;
+            if(constrained(app)){clearIdle();return;}
+            Options o=new Options(app);
+            if(o.model>=2&&o.model<=4){clearIdle();return;}
+            try{
+                initLibrary();
+                String path=o.model==0?null:Catalog.stage(app,Catalog.MODELS[o.model]);
+                if(o.gpu==0||!hasVulkan(o.model,o.threads,path))
+                    prepareMdx(app.getAssets(),o.model,path,o.threads,false,null);
+            }catch(Exception|LinkageError|OutOfMemoryError ignored){
+                // The foreground load will report any actual model problem.
+            }finally{scheduleEviction();}
+        });
+    }
+    private static void recoverGpu(Context app){
+        if(checkedCrash)return;
+        checkedCrash=true;
+        SharedPreferences p=TrackPair.prefs(app);
+        if(!p.getBoolean("gpuCrash",false)&&!p.getBoolean("mdxBuilding",false))return;
+        p.edit().putInt("gpu",0).remove("gpuCrash").remove("mdxBuilding").remove("presetName")
+                .putString("mdxReport","上次 Vulkan 意外中断，已切回 CPU。").commit();
+        for(int id:new int[]{0,1,5,6,7,8})new File(app.getCodeCacheDir(),"mdx-231-"+id+".vk").delete();
+    }
+    private static String cpuKey(int id,Options o){
+        return "mdxCpu231:"+Build.FINGERPRINT.hashCode()+":"+id+":"+o.segment+":"+o.threads+":"+o.denoise;
+    }
+    private static boolean startGpu(Context c,int id,String path,int threads,boolean wait){
+        Context app=c.getApplicationContext();
+        try{
+            Future<Boolean> task=preparing;
+            if(task!=null&&!task.isDone()){
+                if(!wait)return compilingId==id&&compilingThreads==threads;
+                task.get();
+            }
+            if(hasVulkan(id,threads,path))return true;
+            compilingId=id;compilingThreads=threads;
+            preparing=GPU_LOADER.submit(()->{
+                SharedPreferences p=TrackPair.prefs(app);
+                boolean ok=false;
+                long begin=SystemClock.elapsedRealtime();
+                p.edit().putBoolean("mdxBuilding",true).commit();
+                try{
+                    ok=prepareMdx(app.getAssets(),id,path,threads,true,app.getCodeCacheDir().getAbsolutePath());
+                    return ok;
+                }catch(LinkageError|OutOfMemoryError ex){return false;}
+                finally{
+                    long elapsed=SystemClock.elapsedRealtime()-begin;
+                    p.edit().remove("mdxBuilding").putString("mdxGpuReport",Catalog.name(id)+" · Vulkan "+
+                        (ok?"准备就绪":"未启用")+" · "+elapsed+" ms").commit();
+                }
+            });
+            return !wait||preparing.get();
+        }catch(Exception ignored){return false;}
+    }
+
 
     // Serialised with processing. Only recover unpublished rows we created, never
     // the source, completed exports, or other files in the destination folder.
@@ -31,6 +122,7 @@ public final class SeparationService extends Service {
         Context app=context.getApplicationContext();
         WORKER.execute(()->{
             SharedPreferences prefs=TrackPair.prefs(app);
+            recoverGpu(app);
             ContentResolver resolver=app.getContentResolver();
             for (String key:new String[]{"pending-v","pending-m","pending-0","pending-1","pending-2","pending-3","pending-4","pending-5"}) {
                 String saved=prefs.getString(key,null);
@@ -193,10 +285,35 @@ public final class SeparationService extends Service {
             }
         }
         if(done>0)job.remainingMs=(long)((now-modelStart)*((double)(total-done)/done));
-        progress(done==0?"正在加载模型":action,lo+(int)((hi-lo)*done/total));
+        boolean preparingGpu=mdxPending&&preparing!=null&&!preparing.isDone();
+        progress(done==0?"正在加载模型":preparingGpu?"分离中 · GPU 准备中":action,lo+(int)((hi-lo)*done/total));
         return !job.cancel;
     }
+    private long decodeMs,acquireMs,firstMs,probeMs;
+    private boolean reused,mdxPending;
+    private int activeId,mdxMode;
+    private String decisionKey;
+    private boolean onMdxEvent(int event,long ms){
+        if(event==0||event==1){
+            reused=event==1;acquireMs=ms;
+            progress(mdxPending?"首段推理 · CPU":"正在处理首段",job.percent);
+        }else if(event==2)firstMs=ms;
+        else if(event==3)progress("校验 GPU 输出",job.percent);
+        else if(event==4)probeMs=ms;
+        while(job.paused&&!job.cancel)SystemClock.sleep(120);
+        return !job.cancel;
+    }
+    private void reportMdx(){
+        if(job.benchmark||firstMs<0||activeId!=job.opt.model&&job.opt.model!=4)return;
+        String msg=Catalog.name(activeId)+" · "+backend+"\n音频解码 "+decodeMs+" ms · "+
+                (reused?"复用模型 ":"模型加载 ")+(acquireMs==0?"<1":acquireMs)+" ms\n首段推理 "+firstMs+" ms"+
+                (probeMs<0?"":" · GPU 比对 "+probeMs+" ms");
+        TrackPair.prefs(this).edit().putString("mdxReport",msg).apply();
+    }
     private void onGpu(boolean enabled){
+        mdxPending=false;
+        if(mdxMode==1&&!job.benchmark&&!enabled&&decisionKey!=null)
+            TrackPair.prefs(this).edit().putLong(decisionKey,System.currentTimeMillis()).apply();
         String value=enabled?"GPU · Vulkan":"CPU";
         if((action.equals("正在拆分和声")||action.equals("正在去混响"))&&!backend.equals(value))backend+=" + "+value;
         else backend=value;
@@ -231,9 +348,18 @@ public final class SeparationService extends Service {
         long at=tracking&&job.resume?Checkpoint.start(this,voice,music):0;
         prior=at;lastStamp=0;
         SharedPreferences prefs=TrackPair.prefs(this);
-        if(gpu!=0 && prefs.getBoolean("gpuCrash",false)){
-            gpu=0;prefs.edit().putInt("gpu",0).remove("gpuCrash").apply();
+        String path=id==0||mobile?null:Catalog.stage(this,Catalog.MODELS[id]);
+        if(small||mobile||job.benchmark)clearIdle();
+        recoverGpu(this);
+        activeId=id;firstMs=probeMs=-1;acquireMs=0;reused=false;
+        decisionKey=cpuKey(id,opt);
+        long age=System.currentTimeMillis()-prefs.getLong(decisionKey,0);
+        if(gpu==1&&!job.benchmark&&age>=0&&age<86400000L)gpu=0;
+        if(gpu!=0){
+            if(job.benchmark)progress("准备 Vulkan 测试",lo);
+            if(!startGpu(this,id,path,opt.threads,job.benchmark))gpu=0;
         }
+        mdxMode=gpu;mdxPending=gpu!=0;
         if(!kara&&id!=8)backend=id==4?"NPU · Hexagon":"CPU";
         action=job.benchmark?"正在测试推理":kara?"正在拆分和声":id==8?"正在去混响":"正在分离音轨";
         if(gpu!=0)prefs.edit().putBoolean("gpuCrash",true).commit();
@@ -241,9 +367,11 @@ public final class SeparationService extends Service {
         try(ParcelFileDescriptor in=ParcelFileDescriptor.open(src,ParcelFileDescriptor.MODE_READ_ONLY);
             ParcelFileDescriptor v=writer(voice,at); ParcelFileDescriptor m=writer(music,at);
             MobileModel engine=mobile?new MobileModel(this,id,opt.threads):null){
-            return runNative(getAssets(),in.getFd(),rate,channels,v==null?-1:v.getFd(),m==null?-1:m.getFd(),
-                    id,id==0||mobile?null:Catalog.stage(this,Catalog.MODELS[id]),small,engine,id==3||id==4,gpu,opt.overlap,
+            long result=runNative(getAssets(),in.getFd(),rate,channels,v==null?-1:v.getFd(),m==null?-1:m.getFd(),
+                    id,path,small,engine,id==3||id==4,gpu,opt.overlap,
                     opt.segment,opt.threads,opt.denoise,0,0,at);
+            if(!mobile&&result>0)reportMdx();
+            return result;
         } finally {
             if(gpu!=0||id==4)prefs.edit().remove("gpuCrash").remove("npuCrash").commit();
         }
@@ -330,6 +458,7 @@ public final class SeparationService extends Service {
                 Decoder.Info info=job.resume?Checkpoint.load(this,job):Decoder.decode(this,job.source,pcm,(pos,total)->{
                     job.check();progress("正在解码",total>0?(int)Math.min(7,1+6*pos/total):1);
                 },job.startSec,job.seconds);
+                decodeMs=SystemClock.elapsedRealtime()-begin;
                 if(job.checkpoint()&&!job.resume)Checkpoint.record(this,job,info);
                 job.check();
                 long samples=(long)(pcm.length()/(2.*info.channels)*44100/info.rate);
@@ -337,9 +466,7 @@ public final class SeparationService extends Service {
                 long bytes=samples*4*(o.count()+(o.output==3?1:0)+(o.ensemble?3:1)+(o.dereverb?1:0)+(o.keep?o.count():0));
                 if(getCacheDir().getUsableSpace()<bytes+16777216)
                     throw new IOException("处理和保存还需约 "+(bytes/1000000+17)+" MB 临时空间");
-                ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
-                getSystemService(ActivityManager.class).getMemoryInfo(mem);
-                boolean small=mem.lowMemory||mem.availMem<1100L*1048576||mem.totalMem<3000L*1048576;
+                boolean small=constrained(this);
                 File v=o.output==2?null:cache("voice"),m=o.output==1?null:cache("music");
                 int end=o.codec==1?93:79;
                 lo=8;hi=8+(end-8)/(1+(o.output==3?1:0)+(o.ensemble?1:0)+(o.dereverb?1:0));
@@ -504,7 +631,7 @@ public final class SeparationService extends Service {
         try{
             lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"uvr:separate");
             lock.acquire(6L*3600*1000);
-            System.loadLibrary("uvr");
+            initLibrary();
             if(job.benchmark){benchmark();return;}
             if(job.checkpoint()&&!job.resume)Checkpoint.clear(this);
             for(int i=0;i<job.sources.length;i++){
@@ -529,6 +656,8 @@ public final class SeparationService extends Service {
             }
         } finally {
             if(job.checkpoint()&&(job.cancel||!Checkpoint.exists(this)))Checkpoint.clear(this);
+            if(job.benchmark||job.failure!=null||job.cancel||constrained(this))clearIdle();
+            else scheduleEviction();
             if (lock!=null && lock.isHeld()) lock.release();
             ui.post(()->{
                 stopForeground(STOP_FOREGROUND_REMOVE);

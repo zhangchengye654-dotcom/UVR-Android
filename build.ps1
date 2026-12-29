@@ -33,7 +33,7 @@ try {
     [IO.File]::WriteAllText("$tmp\AndroidManifest.xml",$xml.Replace('<manifest ','<manifest package="app.uvr.mobile" '))
     Invoke-AndroidCompiler "$bt\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$tmp\resources.zip")
     Invoke-AndroidCompiler "$bt\aapt2.exe" @('link','--manifest',"$tmp\AndroidManifest.xml",'-I',$android,
-        '--min-sdk-version','29','--target-sdk-version','36','--version-code','6','--version-name','2.3.0',
+        '--min-sdk-version','29','--target-sdk-version','36','--version-code','7','--version-name','2.3.1',
         '--java',$generated,'-A',"$main\assets",'-0','bin','-o',"$tmp\packed.apk","$tmp\resources.zip")
     $files=Get-ChildItem -Path "$main\java",$generated -Recurse -Filter '*.java' | ForEach-Object FullName
     Invoke-AndroidCompiler "$jdk\javac.exe" (@('-encoding','UTF-8','-source','8','-target','8','-Xlint:-options',
@@ -72,7 +72,7 @@ try {
         }
     } finally { $zip.Dispose() }
     Invoke-AndroidCompiler "$bt\zipalign.exe" @('-P','16','-f','4',"$tmp\packed.apk","$tmp\aligned.apk")
-    $apk="$out\UVR-Android-2.3.0-$Abi.apk"
+    $apk="$out\UVR-Android-2.3.1-$Abi.apk"
     if (!$KeyStore) {
         $KeyStore="$out\debug.keystore"
         $Alias='androiddebugkey'

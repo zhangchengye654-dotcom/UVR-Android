@@ -128,6 +128,12 @@ final class Studio {
             Runtime.getRuntime().availableProcessors()+" 核 · 可用内存 "+Catalog.mb(info.availMem));
         row("骁龙加速",Catalog.npu()?(Catalog.ready(a,4)?"可自测":"需下载"):"设备未匹配",
             p.getString("npuStatus",Catalog.npu()?"检测到骁龙设备。安装 Ultra FP16 后运行自测，验证驱动能否执行推理。":"需要兼容的骁龙芯片、系统 DSP 驱动与 Android 12 以上版本。"),()->a.page(2));
+        String recent=p.getString("mdxReport","");
+        if(!recent.isEmpty()){
+            title("上次 MDX 分离",recent);
+            String vk=p.getString("mdxGpuReport","");
+            if(!vk.isEmpty())ui.add(root,ui.txt("最近一次后台准备 · "+vk+"。可与分离同时进行。",13,MUTE,false),5);
+        }
         String report=p.getString("benchReport","");
         if(!report.isEmpty()){
             title("本机测试结果",report);
@@ -139,6 +145,11 @@ final class Studio {
         }
         ui.add(root,ui.button(report.isEmpty()?"开始性能测试":"重新测试","bolt",FILL,WHITE,v->a.benchmark()),15);
         ui.add(root,ui.txt("使用本机生成的 6 秒测试信号，测量加载与推理总耗时。只测试已安装的模型，不上传音频。结果不能代表长音频或音质。",13,MUTE,false),8);
+        row("清除模型预热记录","下次重新测速","释放内存中的 MDX 模型及自动测速选择，保留已下载的模型和音频。",()->{
+            SharedPreferences.Editor e=p.edit().remove("mdxReport").remove("mdxGpuReport");
+            for(String key:p.getAll().keySet())if(key.startsWith("mdxCpu231:"))e.remove(key);
+            e.apply();SeparationService.trimModels();a.refresh();a.toast("已清除预热记录");
+        });
         toggle("高温保护","thermal",true,"系统报告严重过热时放慢分段处理，减少持续负载。");
         toggle("充电时提高性能","charging",false,"仅在线程数为自动且手机正在充电时调整 CPU 并行度。");
         row("专业参数","调整","单独设置 Vulkan、CPU 线程、音频重叠和降噪。",()->a.page(4));
@@ -196,7 +207,7 @@ final class Studio {
     void advanced(){
         title("专业参数","设置自动保存。建议先试听一小段，再处理长音频。");
         option("MDX 加速","gpu",new String[]{"CPU","自动测速","GPU · Vulkan"},null,o.gpu,
-                "仅用于 MDX-Net、去混响与三轨第二步。自动测速在第一段对比 CPU 和 GPU，首次加载稍慢。数值异常或内存紧张时使用 CPU。");
+                "自动和 GPU 模式可在 CPU 分离时准备 Vulkan，通过输出比对后再切换。自动模式优先用较快的设备，CPU 胜出时记住 24 小时。短音频可能全程使用 CPU。");
         option("CPU 线程","threads",new String[]{"自动","1 · 低功耗","2","3","4","6"},
                 new int[]{0,1,2,3,4,6},o.threads,"线程太多容易发热降频。轻量模型默认 2 线程，Ultra 默认 3 线程。");
         option("分段长度","segment",new String[]{"自适应","64 帧","96 帧","128 帧","192 帧","256 帧"},

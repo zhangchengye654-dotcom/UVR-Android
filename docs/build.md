@@ -14,9 +14,9 @@ $env:ANDROID_NDK_HOME = 'C:\Android\android-ndk-r30'
 .\build.ps1
 ```
 
-2.3.0 只打包 MDX-Net 1 快速权重。tools/get-hexagon.ps1 从 ggml b13758 提取匹配的 ARM64 和 Hexagon 库，使用 NDK 重新编译 NPU 接口。模型清单内引用的 v2.1.1 universal.apk 是公开的固定数据源，请勿覆盖或删除。Catalog.java 中记录每个未压缩条目的偏移、长度和 SHA-256。修改模型需要重新生成并验证这些信息。
+2.3.1 只打包 MDX-Net 1 快速权重。tools/get-hexagon.ps1 从 ggml b13758 提取匹配的 ARM64 和 Hexagon 库，使用 NDK 重新编译 NPU 接口。在线下载使用 [v2.3.0](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.3.0) 的 8 个独立文件。Catalog.java 记录文件长度和 SHA-256，偏移量仅用于导入本地 2.1.1 完整包。修改模型需要重新生成并验证这些信息。
 
-`python tools/model_pack.py build/UVR-Android-2.1.1-universal.apk` 可从已校验的 2.1.1 完整包还原 8 个独立模型，核对 Catalog 中的长度和摘要，并生成 `build/models-v1` 和 `app/src/main/assets/model-blocks.json`。发布资源时同时保留 v2.3.0 的独立文件与 v2.1.1 的原始包。重新构建应用可直接使用仓库内的分块清单。
+`python tools/model_pack.py build/UVR-Android-2.1.1-universal.apk` 可从已校验的 2.1.1 完整包还原 8 个独立模型，核对 Catalog 中的长度和摘要，并生成 `build/models-v1` 和 `app/src/main/assets/model-blocks.json`。旧包现已下架。重新构建应用直接使用仓库内的分块清单和 v2.3.0 的独立文件，无需运行这个提取脚本。
 
 tools/get-runtime.ps1 会从 Maven Central 下载 ExecuTorch、fbjni、NativeLoader 和 Kotlin 标准库，并从上游运行库归档提取许可文件。tools/get-lame.ps1 从 SourceForge 获取未修改的 LAME 3.100，单独编译成 libmp3lame.so。脚本固定源文件 SHA-256，需要 curl.exe 和 tar.exe。要替换 LAME，可在验证解包后用兼容源码替换 build/lame-3.100，重新执行完整构建。安装自签名版本应使用测试设备或独立应用 ID。
 
@@ -71,13 +71,13 @@ UVR v5.6 提供了 [MDX 参数与分离方法](https://github.com/Anjok07/ultima
 3. 在已设置 UVR_STORE_PASS 的本地进程中用同一把 RSA 签名密钥和别名 uvr 生成签名清单。示例中的 notes.txt 是 UTF-8 纯文本更新说明。电脑端更新公告需同步生成清单。手机端独立签发 `mobile`、`timed`、`control`，更新程序时保留这三个字段。更新版本时先同步主分支，保留较新的手机公告。
 
 ```powershell
-python tools/delta.py build/UVR-Android-2.3.0-universal.apk
-& "$env:JAVA_HOME\bin\java.exe" tools/PublishFeed.java C:\keys\release.p12 2.3.0 build/UVR-Android-2.3.0-universal.apk notes.txt build/UVR-Android-2.3.0-delta.zip
+python tools/delta.py build/UVR-Android-2.3.1-universal.apk
+& "$env:JAVA_HOME\bin\java.exe" tools/PublishFeed.java C:\keys\release.p12 2.3.1 build/UVR-Android-2.3.1-universal.apk notes.txt build/UVR-Android-2.3.1-delta.zip
 ```
 
 4. 差分脚本查找 build 中的旧版正式安装包，并输出 .zip 和 .bases。没有合适的旧版时跳过脚本，省略签名命令最后一个参数。用 tests/CheckDelta.java 对每个支持的旧版本验证合成结果。
 
-5. 在 GitHub Release 草稿中上传 APK、对应的 .sha256、已生成的差分 ZIP 和 build/lame-3.100.tar.gz，核对大小与摘要。发布正式版本并设为 Latest。标签形如 v2.3.0。将签名后的 update.json 提交到 main，供备用线路读取。请勿提交密钥或密码。
+5. 在 GitHub Release 草稿中上传 APK、对应的 .sha256、已生成的差分 ZIP 和 build/lame-3.100.tar.gz，核对大小与摘要。发布正式版本并设为 Latest。标签形如 v2.3.1。将签名后的 update.json 提交到 main，供备用线路读取。请勿提交密钥或密码。
 6. 客户端并发检查 GitHub 最新正式版和配置的清单源，选择有效结果中的较高版本。清单以 SHA256withRSA 验证，数据含版本、字节数、SHA-256、更新说明及公告。下载地址根据固定仓库与版本生成。更新包根据 SHA-256、包名、版本名、递增版本代码和当前签名证书校验，经只读 ContentProvider 交给系统安装器。第三方缓存有延迟，发布后请测试直连和备用线路。
 
 增量清单单独签名，并绑定目标版本、目标 APK 摘要、适配版本、补丁长度和摘要。旧客户端可忽略增量信息。补丁只能复制已安装 APK 的字节范围或写入字面数据，合成结果再次通过完整 APK 校验。2.1.x 客户端首次升级仍需完整小包，后续补丁只为支持增量功能的版本生成。

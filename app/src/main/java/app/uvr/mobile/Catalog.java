@@ -11,10 +11,11 @@ final class Catalog {
     static final class Asset {
         final String url,name,hash;
         final long size;
+        // v2.1.1 ZIP_STORED offset for local imports only. Downloads use individual files.
         final long offset;
         Asset(long start,String name,long size,String hash){
             offset=start;this.name=name;this.size=size;this.hash=hash;
-            url=RELEASE+"v2.1.1/UVR-Android-2.1.1-universal.apk";
+            url=RELEASE+"v2.3.0/"+name;
         }
         Asset(String base,String name,long size,String hash){
             this.name=name;this.size=size;this.hash=hash;url=base+name;offset=-1;
@@ -32,8 +33,6 @@ final class Catalog {
     static final Asset LIGHT=new Asset(49171700L,"nvs-m-v1.pte",26636672,"ec4d847ff9dd4ec3f5d56d9dcb8f80bfca0de9ff04e52a5d8a39749a9a28e756");
     static final Asset ULTRA=new Asset(75808428L,"nvs-p-v5.pte",109215552,"a2237ef7d292945c6da89a76433feba6029e7d1e0f925a2eeb1472e68ae4dfa2");
     static final Asset NPU=new Asset(185024040L,"nvs-p-v5-f16.gguf",210359392,"e2894285c4dac46c714327d459d4bbaa4bd295bf8c517c4e1ec019ffc67d1091");
-    // Byte offsets of the ZIP_STORED model payloads in our immutable v2.1.1
-    // release. The server must return exactly the requested range and digest.
     static final Asset[] MODELS={null,
         new Asset(43132L,"hq.bin",33404444,"b734883007c2fa1537a6f0072353637b7fae4e2060839933b50b27097b24370a"),
         LIGHT,ULTRA,NPU,
@@ -75,6 +74,7 @@ final class Catalog {
     }
     static void remove(Context c,int id){
         if(id<=0||id>=MODELS.length||Downloads.active>=0)return;
+        SeparationService.trimModels();
         Asset a=MODELS[id];a.file(c).delete();a.part(c).delete();RangeTransfer.map(a.part(c)).delete();
         SharedPreferences p=TrackPair.prefs(c);
         SharedPreferences.Editor ed=p.edit().remove("presetName");
