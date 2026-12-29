@@ -42,11 +42,14 @@ class PublishFeed {
         // intact when only the app version changes. Clients verify it independently.
         Path existing=Path.of("update.json");
         if(Files.exists(existing)){
-            String prior=Files.readString(existing);
-            var mobile=java.util.regex.Pattern.compile(
-                "\"mobile\"\\s*:\\s*(\\{\\s*\"body64\"\\s*:\\s*\"[a-zA-Z0-9+/=]{1,5000}\"\\s*,\\s*\"signature\"\\s*:\\s*\"[a-zA-Z0-9+/=]{1,200}\"\\s*\\})").matcher(prior);
-            if(mobile.find())extra+=",\n  \"mobile\": "+mobile.group(1);
-            else if(prior.contains("\"mobile\""))throw new IllegalArgumentException("Check the previous mobile notice before publishing");
+            String prior=Files.readString(existing).replace("\\/","/");
+            for(String field:new String[]{"mobile","timed","control"}){
+                var envelope=java.util.regex.Pattern.compile(
+                    "\""+field+"\"\\s*:\\s*(null|\\{\\s*\"body64\"\\s*:\\s*\"[a-zA-Z0-9+/=]{1,5200}\"\\s*,\\s*\"signature\"\\s*:\\s*\"[a-zA-Z0-9+/=]{1,200}\"\\s*\\})").matcher(prior);
+                if(envelope.find()){
+                    if(!"null".equals(envelope.group(1)))extra+=",\n  \""+field+"\": "+envelope.group(1);
+                }else if(prior.contains("\""+field+"\""))throw new IllegalArgumentException("Check signed "+field+" before publishing");
+            }
         }
         String json="""
                 {

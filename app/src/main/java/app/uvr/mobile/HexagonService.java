@@ -20,10 +20,11 @@ public final class HexagonService extends Service {
     private FloatBuffer input,output;
 
     private File dspLibraries()throws IOException {
-        File dir=getDir("hexagon-b13758",MODE_PRIVATE);
+        File dir=getDir("hexagon-b13758-230",MODE_PRIVATE);
         for(int arch:new int[]{73,75,79,81,85}){
             String name="libggml-htp-v"+arch+".so";
             File dest=new File(dir,name);
+            if(dest.isFile()&&!dest.canWrite()&&dest.length()>0)continue;
             File tmp=new File(dir,name+".tmp");
             tmp.delete();
             try(InputStream in=getAssets().open("hexagon/"+name);
@@ -63,13 +64,18 @@ public final class HexagonService extends Service {
             if(Binder.getCallingUid()!=android.os.Process.myUid()||reply==null)return false;
             SharedMemory shm=op==OPEN?SharedMemory.CREATOR.createFromParcel(data):null;
             boolean ok=false;
+            String why="系统 DSP 初始化失败";
             try{
                 ok=worker.submit(()->execute(op,shm)).get(60,TimeUnit.SECONDS);
+                if(!ok)why=NpuVocalNativeBridge.lastError();
             }catch(TimeoutException timeout){
                 // Only this dedicated driver process is recycled on a stalled RPC.
                 android.os.Process.killProcess(android.os.Process.myPid());
-            }catch(Exception e){android.util.Log.w("UVR","Hexagon unavailable",e);}
-            reply.writeNoException();reply.writeInt(ok?1:0);
+            }catch(Exception e){
+                if(e.getCause() instanceof LinkageError)why="系统无法加载 Hexagon 运行库";
+                android.util.Log.w("UVR","Hexagon unavailable",e);
+            }
+            reply.writeNoException();reply.writeInt(ok?1:0);if(!ok)reply.writeString(why);
             return true;
         }
     };
@@ -91,9 +97,9 @@ public final class HexagonService extends Service {
                 memory=SharedMemory.create("uvr-fft",2*BYTES);
                 map=memory.mapReadWrite();
                 bound=app.bindService(new Intent(app,HexagonService.class),this,Context.BIND_AUTO_CREATE);
-                if(!bound||!ready.await(10,TimeUnit.SECONDS))throw new IOException();
+                if(!bound||!ready.await(10,TimeUnit.SECONDS))throw new IOException("无法连接骁龙服务");
                 call(OPEN);
-            }catch(Exception e){close();throw new IOException("Hexagon 初始化失败",e);}
+            }catch(Exception e){close();if(e instanceof IOException)throw (IOException)e;throw new IOException("Hexagon 共享内存初始化失败",e);}
         }
         public void onServiceConnected(ComponentName name,IBinder b){remote=b;ready.countDown();}
         public void onServiceDisconnected(ComponentName name){remote=null;ready.countDown();}
@@ -104,15 +110,14 @@ public final class HexagonService extends Service {
                 if(op==OPEN)memory.writeToParcel(request,0);
                 if(b==null||!b.transact(op,request,reply,0))throw new IOException("NPU 服务不可用");
                 reply.readException();
-                if(reply.readInt()!=1)throw new IOException("NPU 运行失败");
+                if(reply.readInt()!=1)throw new IOException(reply.readString());
             }catch(RemoteException e){throw new IOException("NPU 连接中断",e);}
             finally{request.recycle();reply.recycle();}
         }
+        ByteBuffer shared(){return map;}
         void predict(ByteBuffer x,ByteBuffer y)throws IOException{
             if(x.capacity()!=BYTES||y.capacity()!=BYTES)throw new IOException("NPU 输入尺寸异常");
-            map.clear();x.clear();map.put(x);
             call(RUN);
-            map.position(BYTES);y.clear();y.put(map);
         }
         public void close(){
             if(remote!=null)try{call(CLOSE);}catch(Exception ignored){}

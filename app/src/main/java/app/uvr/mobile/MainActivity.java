@@ -53,6 +53,96 @@ public final class MainActivity extends Activity {
         previous=page==1?1:0;page=p;render();
     }
     void backPage(){page=previous;previous=0;render();}
+    private LinearLayout nav;
+    private TextView pauseButton;
+    void downloads(){startActivity(new Intent(this,TransferCenter.class));}
+    void recovery(){
+        studio.row("继续上次分离","断点恢复",Checkpoint.summary(this),()->{
+            boolean same=new Options(this).signature().equals(Checkpoint.prefs(this).getString("signature",""));
+            new AlertDialog.Builder(this).setTitle("恢复长音频任务")
+                .setMessage(same?"从保存的窗口继续处理。若之前已进入附加处理，则重新计算主轨。":"参数或模型已变化，将从保留的原始音频重新开始。")
+                .setPositiveButton("继续",(d,k)->{
+                    if(busy())return;
+                    input=null;result=null;batch.clear();batchNames.clear();
+                    SeparationService.Session s=new SeparationService.Session(this,new Uri[]{null},new String[]{Checkpoint.prefs(this).getString("name","恢复任务")},0,0,null,null);
+                    s.resume=true;page=0;job=SeparationService.begin(this,s);render();
+                }).setNeutralButton("丢弃断点",(d,k)->{if(!busy()){Checkpoint.clear(this);refresh();}}).setNegativeButton("取消",null).show();
+        });
+    }
+    void benchmark(){
+        if(busy())return;
+        SeparationService.Session s=new SeparationService.Session(this,new Uri[]{null},new String[]{"性能测试"},0,0,null,null);
+        s.benchmark=true;page=0;job=SeparationService.begin(this,s);render();
+    }
+    private void navigation(){
+        nav.removeAllViews();nav.setVisibility(busy()?View.GONE:View.VISIBLE);
+        String[] text={"首页","模型","下载","记录","我的"},icons={"house","layers","download","history","settings"};
+        int current=page==2?1:page!=0?4:history?3:0;
+        for(int i=0;i<5;i++){
+            int index=i;boolean on=i==current;
+            LinearLayout tab=ui.flex(nav,ui.column());tab.setGravity(Gravity.CENTER);ui.pad(tab,0,6);
+            if(on)tab.setBackground(ui.bg(PALE,16,0));
+            ui.add(tab,ui.icon(icons[i],on?GREEN:MUTE),21,21,0);
+            ui.add(tab,ui.center(ui.txt(text[i],12,on?GREEN:MUTE,on)),W,W,4);
+            ui.action(tab,text[i],v->{
+                if(index==2){downloads();return;}
+                previous=0;page=index==1?2:index==4?1:0;history=index==3;
+                if(index==0&&result!=null){result=null;clipDuration=0;}
+                render();
+            });
+        }
+    }
+    void compare(boolean repair){
+        ArrayList<Integer> ids=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
+        for(int i:new int[]{0,2,3,4,6,7,1})if(Catalog.ready(this,i)){ids.add(i);names.add(Options.NAMES[i]);}
+        if(ids.size()<2&&!repair){toast("先安装另一个模型即可对比");page(2);return;}
+        LinearLayout form=ui.column();ui.pad(form,21,6);
+        int max=(int)Math.min(Integer.MAX_VALUE,(repair?result.duration:duration)/1000);
+        TextView t=ui.add(form,ui.txt("",15,INK,true),0);
+        SeekBar from=ui.add(form,new SeekBar(this),F,40,5);from.setMax(Math.max(0,max-1));
+        final int[] length={15};Runnable update=()->t.setText(time(from.getProgress()*1000L)+"  到  "+time(1000L*Math.min(max,from.getProgress()+length[0])));
+        from.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int n,boolean b){update.run();}
+            public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}
+        });
+        if(repair)from.setProgress(preview.position()/1000);
+        LinearLayout times=ui.add(form,ui.row(),4);
+        for(int n:new int[]{10,15,30,60}){
+            LinearLayout b=ui.flex(times,ui.button(n+" 秒",null,PALE,GREEN,v->{length[0]=n;update.run();}));ui.gap(times,3);
+        }
+        update.run();
+        ui.add(form,ui.txt(repair?"只重算选区并进行短交叉淡化，生成新的双轨副本。优先使用无损原轨，有损音频会再次编码。":"选择 2～4 个模型，各生成一组人声和伴奏，可在同一播放位置切换。",13,MUTE,false),10);
+        boolean[] use=new boolean[ids.size()];use[0]=true;if(ids.size()>1)use[1]=true;
+        int[] one={0};
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(repair?"局部重新分离":"对比试听").setView(form);
+        if(repair)dialog.setSingleChoiceItems(names.toArray(new String[0]),0,(d,k)->one[0]=k);
+        else dialog.setMultiChoiceItems(names.toArray(new String[0]),use,(d,k,b)->use[k]=b);
+        dialog.setNegativeButton("取消",null).setPositiveButton("开始",(d,k)->{
+            if(busy()||input==null)return;
+            ArrayList<Integer> selected=new ArrayList<>();
+            for(int i=0;i<ids.size();i++)if(repair?i==one[0]:use[i])selected.add(ids.get(i));
+            if(!repair&&(selected.size()<2||selected.size()>4)){toast("请选择 2～4 个模型");return;}
+            int count=selected.size();
+            Uri[] uris=new Uri[count];String[] titles=new String[count];
+            Arrays.fill(uris,input);Arrays.fill(titles,fileName);
+            clipStart=from.getProgress();clipDuration=Math.max(1,Math.min(length[0],max-clipStart));
+            SeparationService.Session s=new SeparationService.Session(this,uris,titles,clipStart,clipDuration,null,null);
+            if(repair){s.repair=result;s.opt=new Options(this,selected.get(0));}
+            else{s.compare=new int[count];for(int i=0;i<count;i++)s.compare[i]=selected.get(i);}
+            job=SeparationService.begin(this,s);render();
+        }).show();
+    }
+    void homeRows(Options o){
+        boolean expert=prefs.getBoolean("expert",false);
+        String[] expertNames={"MDX-Net 1","Inst HQ 3","Standard · CPU","RoFormer · CPU","Ultra · Hexagon","KARA","Inst HQ 5 · MDX","Voc FT · MDX"};
+        String[] simple={"断网可用，适合日常分离","侧重伴奏细节","长音频优先，速度快","尝试减少串音","使用骁龙加速，异常时回退","三轨","优先保留乐器细节","优先保留人声细节"};
+        Runnable[] rows={
+            ()->studio.row(expert?"参数预设":"智能模式",prefs.getString("presetName","选择方案"),expert?"融合、重叠、线程与模型组合":"选人声、伴奏、干声或低功耗等用途",studio::presets),
+            ()->studio.row("分离模型",Options.NAMES[o.model],(expert?expertNames:simple)[o.model]+(o.ensemble?" + 融合":"")+(o.dereverb?" + 去混响":""),()->page(2)),
+            ()->studio.row("导出设置",o.summary(),Options.OUTPUT[o.output]+"   ·   "+o.estimate(batch.size()>1?0:duration,o.keep),()->page(3))
+        };
+        int start=prefs.getInt("homeOrder",0);for(int i=0;i<3;i++)rows[(start+i)%3].run();
+    }
     private void sample(){
         LinearLayout box=ui.column();ui.pad(box,22,12);
         TextView label=ui.add(box,ui.txt("从 "+time(clipStart*1000L)+" 开始",15,INK,true),0);
@@ -123,7 +213,7 @@ public final class MainActivity extends Activity {
     boolean busy() { return job!=null && !job.done; }
 
     @Override protected void onCreate(Bundle saved) {
-        prefs=TrackPair.prefs(this);
+        prefs=TrackPair.prefs(this);Depot.builtIn=new MobileTasks();
         int theme=prefs.getInt("theme",0);
         boolean night=theme==2||(theme==0&&(getResources().getConfiguration().uiMode&48)==32);
         if(night)setTheme(android.R.style.Theme_Material_NoActionBar);
@@ -136,7 +226,7 @@ public final class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setNavigationBarContrastEnforced(false);
         FrameLayout root=new FrameLayout(this);
-        root.setBackgroundColor(PAPER);
+        root.setBackgroundColor(PAPER);Personal.background(this,root);
         root.setOnApplyWindowInsetsListener((v,w)->{
             v.setPadding(w.getSystemWindowInsetLeft(),w.getSystemWindowInsetTop(),
                     w.getSystemWindowInsetRight(),w.getSystemWindowInsetBottom());
@@ -148,7 +238,10 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         int width=getResources().getDisplayMetrics().widthPixels;
-        root.addView(scroll,new FrameLayout.LayoutParams(Math.min(width,ui.dp(600)),F,Gravity.CENTER_HORIZONTAL));
+        LinearLayout frame=ui.column();
+        root.addView(frame,new FrameLayout.LayoutParams(Math.min(width,ui.dp(600)),F,Gravity.CENTER_HORIZONTAL));
+        frame.addView(scroll,new LinearLayout.LayoutParams(F,0,1));
+        nav=ui.add(frame,ui.row(),0);ui.pad(nav,7,6);nav.setBackgroundColor(CARD);
         body=ui.column();
         studio=new Studio(this,ui,body);
         if(night) getWindow().getDecorView().setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility()&
@@ -180,6 +273,7 @@ public final class MainActivity extends Activity {
             if (job.done) result=job.result;
         }
         if(saved==null&&!busy()&&"app.uvr.UPDATES".equals(getIntent().getAction()))page=5;
+        if(saved==null&&!busy()&&"app.uvr.MODELS".equals(getIntent().getAction()))page=2;
         Updates.schedule(this);
         render();
         if (saved==null) receive(getIntent());
@@ -212,6 +306,7 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if(!busy()&&"app.uvr.UPDATES".equals(intent.getAction()))page(5);
+        else if(!busy()&&"app.uvr.MODELS".equals(intent.getAction()))page(2);
         else if (Intent.ACTION_SEND.equals(intent.getAction())) receive(intent);
         else if (busy() || (job!=null && job.done)) { history=false; render(); }
     }
@@ -239,9 +334,11 @@ public final class MainActivity extends Activity {
                 job=null;
                 SeparationService.current=null;
                 result=finished.result;
-                if(finished.sources.length>1){input=null;batch.clear();batchNames.clear();}
-                if(finished.failure!=null||finished.cancel||result==null)
+                if(finished.sources.length>1&&finished.compare==null){input=null;batch.clear();batchNames.clear();}
+                if(finished.benchmark){page=6;previous=1;if(finished.failure!=null)toast(finished.failure);}
+                else if(finished.failure!=null||finished.cancel||result==null)
                     toast(finished.failure!=null?finished.failure:"已取消，已完成的文件会保留");
+                else if(finished.compare!=null)toast("试听片段已生成，点按音轨即可切换");
                 else if(finished.sources.length>1)toast("批量分离完成，可在记录中查看全部音轨");
                 render();
             } else if (job!=null) {
@@ -278,6 +375,7 @@ public final class MainActivity extends Activity {
             else toast("尚未授权安装，可在软件更新中重试");return;
         }
         if(status!=RESULT_OK||data==null)return;
+        if(code>=80&&code<=82&&data.getData()!=null){Personal.file(this,code,data.getData());return;}
         if(code==71&&data.getData()!=null){
             int id=prefs.getInt("importId",0);
             Models.start(this,id,data.getData(),id!=0);showTransfer();return;
@@ -356,6 +454,9 @@ public final class MainActivity extends Activity {
     }
     private void launch() {
         if (input==null || busy()) return;
+        if(clipDuration==0&&batch.size()<=1&&Checkpoint.exists(this)){
+            new AlertDialog.Builder(this).setTitle("替换未完成的断点？").setMessage("新任务会覆盖上一次保留的临时音轨。")
+                .setNegativeButton("取消",null).setPositiveButton("替换并开始",(d,i)->{Checkpoint.clear(this);launch();}).show();return;}
         result=null;
         Uri[] src=batch.size()>1?batch.toArray(new Uri[0]):new Uri[]{input};
         String[] names=batch.size()>1?batchNames.toArray(new String[0]):new String[]{fileName};
@@ -373,7 +474,7 @@ public final class MainActivity extends Activity {
         preview.release(true);
         buttons.clear();
         seek=null; dragging=false; progress=null;
-        body.removeAllViews();
+        body.removeAllViews();navigation();
         LinearLayout top=ui.add(body,ui.row(),0);
         ui.add(top,ui.icon("mark",BRAND),36,36,0);
         ui.gap(top,10);
@@ -385,13 +486,11 @@ public final class MainActivity extends Activity {
             TextView close=ui.add(top,ui.center(ui.txt("返回",15,GREEN,true)),54,46,0);
             ui.action(close,null,v->{ history=false; render(); });
         } else if (!busy()) {
-            LinearLayout list=ui.add(top,ui.row(),W,46,0);
-            ui.pad(list,8,0);
-            ui.add(list,ui.icon("history",INK),20,20,0);
-            ui.gap(list,5); ui.add(list,ui.txt("记录",14,INK,false),W,W,0);
-            ui.action(list,"分离记录",v->{history=true;render();});
+            boolean expert=prefs.getBoolean("expert",false);
+            TextView switcher=ui.add(top,ui.center(ui.txt(expert?"专家模式 ⇄":"简易模式 ⇄",13,GREEN,true)),W,36,0);
+            ui.pad(switcher,14,0);switcher.setBackground(ui.bg(PALE,18,0));
+            ui.action(switcher,"切换简易或专家模式",v->{prefs.edit().putBoolean("expert",!expert).apply();render();});
         }
-        if(!busy()&&page==0)ui.add(top,ui.iconButton("settings",INK,"设置",v->page(1)),W,W,0);
         if(page!=0)studio.page(page,result!=null?result.duration:batch.size()>1?0:duration);
         else if (history) showHistory();
         else if (busy()) running();
@@ -401,6 +500,11 @@ public final class MainActivity extends Activity {
     }
 
     private void home() {
+        org.json.JSONObject config=Control.get(this);
+        String banner=config.optString("banner").trim();
+        if(!banner.isEmpty()){TextView tip=ui.add(body,ui.txt(banner,14,GREEN,true),7);ui.pad(tip,14,10);tip.setBackground(ui.bg(PALE,13,0));}
+        if(prefs.getBoolean("newsPin",false))newsCard();
+        if(Checkpoint.exists(this))recovery();
         LinearLayout card=ui.hero(body);
         if (input==null) {
             int inset=ui.dp(21);
@@ -443,14 +547,22 @@ public final class MainActivity extends Activity {
                 ui.action(sample,null,v->sample());
             }
         }
-        String[] desc={"MDX-Net 1","Inst HQ 3","Standard · CPU","RoFormer · CPU","Ultra · Hexagon","KARA","MDX-Net · 伴奏优先","MDX-Net · 人声优先"};
-        studio.row("分离模型",Options.NAMES[o.model],desc[o.model]+(o.ensemble?" + 融合":"")+(o.dereverb?" + 去混响":"")+"   ·   模型管理",()->page(2));
-        studio.row("导出设置",o.summary(),Options.OUTPUT[o.output]+"   ·   "+o.estimate(batch.size()>1?0:duration,o.keep),()->page(3));
+        if(input!=null&&!loading&&batch.size()<2&&duration>1000)
+            ui.add(body,ui.button("多模型同步试听","layers",PALE,GREEN,v->compare(false)),8);
+        int recommended=config.optInt("model");
+        if(recommended>0&&recommended<Catalog.MODELS.length&&!Control.hidden(this,recommended)&&(recommended!=4||Catalog.npu()))
+            studio.row("推荐模型",Catalog.name(recommended),"查看模型说明与下载选项",()->page(2));
+        homeRows(o);
+        if(!prefs.getBoolean("minimal",false)){
         LinearLayout r=ui.add(body,ui.row(),9);
         TextView pro=ui.flex(r,ui.txt("专业参数",14,GREEN,true));pro.setMinimumHeight(ui.dp(44));
         ui.action(pro,null,v->page(4));
         TextView path=ui.add(r,ui.txt(o.path,13,MUTE,false),W,W,0);ui.action(path,null,v->page(3));
+        }
         if(Updates.available(this)!=null)studio.row("新版可用","查看","已发现 GitHub 正式版",()->page(5));
+        if(!prefs.getBoolean("newsPin",false))newsCard();
+    }
+    void newsCard(){
         String msg=Updates.bulletin(prefs),id=prefs.getString("bulletinId","");
         if(!msg.isEmpty()&&prefs.getBoolean("announcements",true)&&!id.equals(prefs.getString("dismiss",""))){
             LinearLayout note=ui.add(body,ui.row(),8);note.setBackground(ui.bg(PALE,15,0));ui.pad(note,14,11);
@@ -474,12 +586,19 @@ public final class MainActivity extends Activity {
         LinearLayout stats=ui.add(card,ui.row(),12);
         timing=ui.flex(stats,ui.txt("",13,WHITE,false));
         eta=ui.add(stats,ui.txt("",13,SUBTLE,false),W,W,0);
-        ui.section(body,job.old==null?Options.NAMES[job.opt.model]+"  ·  "+job.opt.summary():"处理音轨  ·  "+job.opt.summary());
-        ui.add(body,ui.txt("可以切到后台继续处理。完成后自动保存到 "+job.opt.path+"。",14,MUTE,false),10);
-        ui.add(body,ui.button("取消分离",null,CARD,INK,v->{
+        ui.section(body,job.benchmark?"本机性能测试":job.compare!=null?"多模型试听  ·  "+job.opt.summary():
+                job.old==null?Options.NAMES[job.opt.model]+"  ·  "+job.opt.summary():"处理音轨  ·  "+job.opt.summary());
+        ui.add(body,ui.txt(job.benchmark?"使用 6 秒本机测试信号，完成后显示每种方案的耗时。":"可以切到后台继续处理。完成后自动保存到 "+job.opt.path+"。",14,MUTE,false),10);
+        if(job.old==null&&!job.benchmark){
+            LinearLayout pause=ui.add(body,ui.button(job.paused?"继续分离":"暂停分离",null,PALE,GREEN,v->{
+                if(!busy()||job.finishing)return;job.paused=!job.paused;
+                ((TextView)((LinearLayout)v).getChildAt(0)).setText(job.paused?"继续分离":"暂停分离");
+            }),12);
+        }
+        ui.add(body,ui.button(job.benchmark?"停止测试":"取消分离",null,CARD,INK,v->{
             if (!busy() || job.finishing || job.cancel) return;
-            new AlertDialog.Builder(this).setTitle("取消本次分离？")
-                    .setMessage("已处理的部分不会保存，原文件会保留。")
+            new AlertDialog.Builder(this).setTitle(job.benchmark?"停止性能测试？":"取消本次分离？")
+                    .setMessage(job.benchmark?"上次完成的测试结果将保留。":"已处理的部分不会保存，原文件会保留。")
                     .setNegativeButton("继续处理",null)
                     .setPositiveButton("确认取消",(d,w)->{ if (busy() && !job.finishing) job.cancel=true; })
                     .show();
@@ -489,7 +608,7 @@ public final class MainActivity extends Activity {
     private void showProgress() {
         if (progress==null || job==null) return;
         current.setText((job.sources.length>1?(job.index+1)+"/"+job.sources.length+"   ":"")+job.name);
-        stage.setText(job.cancel?"正在取消":job.stage);
+        stage.setText(job.cancel?"正在取消":job.paused?"已暂停":job.stage);
         percent.setText(job.percent+"%");
         progress.setProgress(job.percent,true);
         timing.setText("已用 "+time(SystemClock.elapsedRealtime()-job.start));
@@ -521,12 +640,13 @@ public final class MainActivity extends Activity {
             for(int i=0;i<result.backup.length;i++)track(panel,result.backup[i],result.labels[i],"WAV");
         }
         if(result.clip>=0){
+            HashSet<String> compared=new HashSet<>();compared.add(result.mode);
             for(TrackPair old:TrackPair.recent(this)){
                 if(old.date<result.date&&old.name.equals(result.name)&&old.clip==result.clip&&old.duration==result.duration&&
-                   Arrays.equals(old.labels,result.labels)&&!old.mode.equals(result.mode)){
+                   Arrays.equals(old.labels,result.labels)&&compared.add(old.mode)){
                     ui.rule(panel,10);ui.add(panel,ui.txt("上次试听 · "+old.mode,14,GREEN,true),12);
                     for(int k=0;k<old.tracks.length;k++)track(panel,old.tracks[k],old.labels[k],old.format);
-                    break;
+                    if(compared.size()>=4)break;
                 }
             }
         }
@@ -557,6 +677,19 @@ public final class MainActivity extends Activity {
         ui.flex(tools,ui.button("变速变调",null,CARD,GREEN,v->effects()));ui.gap(tools,8);
         ui.flex(tools,ui.button("转码",null,CARD,GREEN,v->remix(false)));
         if(result.tracks.length>1){ui.gap(tools,8);ui.flex(tools,ui.button("混音",null,CARD,GREEN,v->remix(true)));}
+        if(input!=null&&result.clip<0&&result.tracks.length==2&&result.duration>1000)
+            ui.add(body,ui.button("局部重新分离",null,PALE,GREEN,v->compare(true)),10);
+        if(input!=null&&result.clip>=0)ui.add(body,ui.button("选用试听模型处理全曲",null,PALE,GREEN,v->{
+            ArrayList<String> choices=new ArrayList<>();
+            for(TrackPair old:TrackPair.recent(this))if(old.clip==result.clip&&old.name.equals(result.name)&&Arrays.asList(Options.NAMES).contains(old.mode)&&!choices.contains(old.mode))choices.add(old.mode);
+            if(choices.isEmpty()){toast("请在模型页选择模型");return;}
+            new AlertDialog.Builder(this).setTitle("选择模型").setItems(choices.toArray(new String[0]),(d,i)->{
+                int model=Arrays.asList(Options.NAMES).indexOf(choices.get(i));
+                if(!Catalog.ready(this,model)){page(2);return;}
+                Models.select(this,model);prefs.edit().putInt("output",0).putBoolean("dereverb",false).putBoolean("ensemble",false).remove("presetName").apply();
+                clipDuration=0;start();
+            }).show();
+        }),10);
         if(input!=null)ui.add(body,ui.button(result.clip>=0?"返回原曲 · 换模型或分离全曲":"换个模型重新分离",null,FILL,WHITE,v->{
             result=null;clipDuration=0;
             if(format.isEmpty())inspect(input);else render();

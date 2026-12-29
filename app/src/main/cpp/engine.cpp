@@ -246,7 +246,7 @@ int16_t toShort(float x) {
 
 int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,int ch,
                  int vocals,int music,int id,const std::string& file,bool small,jobject mobile,bool ultra,
-                 int gpuMode,int blend,int segment,int threads,bool denoise,int start,int duration) {
+                 int gpuMode,int blend,int segment,int threads,bool denoise,int start,int duration,int64_t resume) {
     jmethodID progress=env->GetMethodID(env->GetObjectClass(job),"onFrames","(JJ)Z");
     jmethodID backend=env->GetMethodID(env->GetObjectClass(job),"onGpu","(Z)V");
     if(!progress || !backend || !assets) throw runtime_error("初始化失败");
@@ -281,7 +281,19 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
     vector<float> mix,primary,tail;
     vector<int16_t> v,m;
     int previousSteps=0;
-    int64_t pos=0;
+    if(resume<0 || resume>=audio.frames) resume=0;
+    // Replay the last checkpoint window and blend its leading overlap with
+    // the durable PCM prefix. Resume offsets are in 44.1 kHz stereo frames.
+    int64_t pos=resume;
+    vector<int16_t> oldV,oldM;
+    auto rewindTrack=[&](int fd,vector<int16_t>& prior){
+        if(fd<0||resume==0)return;
+        off_t at=44+4*resume;
+        prior.resize(2*min<int64_t>(overlap,audio.frames-resume));
+        if(pread(fd,prior.data(),prior.size()*2,at)!=ssize_t(prior.size()*2))prior.clear();
+        if(lseek(fd,at,SEEK_SET)<0)throw runtime_error("无法读取分离断点");
+    };
+    rewindTrack(vocals,oldV);rewindTrack(music,oldM);
     while(pos<audio.frames) {
         const auto remaining=audio.frames-pos;
         int needed=int((remaining+2*trim+hop-1)/hop)+1;
@@ -366,6 +378,16 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
             v[i]=toShort(residualVocal?residual:p);
             m[i]=toShort(residualVocal?p:residual);
         }
+        if(resume>0 && pos==resume){
+            auto blendPrevious=[&](vector<int16_t>& track,const vector<int16_t>& prior){
+                const auto n=min(track.size(),prior.size());
+                for(size_t i=0;i<n;++i){
+                    const float gain=.5f-.5f*cos(pi*float(i/2+1)/float(n/2));
+                    track[i]=int16_t(lroundf(prior[i]+gain*(track[i]-prior[i])));
+                }
+            };
+            blendPrevious(v,oldV);blendPrevious(m,oldM);
+        }
         if(vocals>=0) writeFull(vocals,v.data(),v.size()*2);
         if(music>=0) writeFull(music,m.data(),m.size()*2);
         pos+=advance;
@@ -379,7 +401,7 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env,jobject job,jobject mgr,
         jint input,jint sr,jint ch,jint vocals,jint music,jint id,jstring path,jboolean small,
         jobject mobile,jboolean ultra,jint gpu,jint overlap,jint segment,jint threads,
-        jboolean denoise,jint start,jint duration) {
+        jboolean denoise,jint start,jint duration,jlong resume) {
     try {
         static const int configured=setenv("KMP_AFFINITY","disabled",1);
         (void)configured;
@@ -390,7 +412,7 @@ Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env,jobject job,jobject 
             file=p;env->ReleaseStringUTFChars(path,p);
         }
         return separate(env,job,AAssetManager_fromJava(env,mgr),input,sr,ch,vocals,music,id,file,small,
-            mobile,ultra,gpu,overlap,segment,threads,denoise,start,duration);
+            mobile,ultra,gpu,overlap,segment,threads,denoise,start,duration,resume);
     } catch (const std::bad_alloc&) {
         env->ThrowNew(env->FindClass("java/io/IOException"),"可用内存不足，请关闭其他应用并使用快速模式");
     } catch (const std::exception& e) {

@@ -31,8 +31,11 @@ final class Ui {
         PALE=dark?(blue?0xff243E59:0xff204137):(blue?0xffE2F0FF:0xffDFF5EC);
         GREEN=dark?(blue?0xff9CCEFF:0xff90F2CD):(blue?0xff215AA4:0xff006C59);
         FILL=blue?0xff215AA4:0xff006C59;
-        ON=WHITE;BRAND=blue?0xff102E56:0xff103D3A;
-        MINT=blue?0xffADD9FF:Artwork.MINT;
+        int index=Personal.color(ctx);
+        ON=WHITE;BRAND=Personal.dark[index];MINT=Personal.mint[index];
+        FILL=Personal.accent[index];GREEN=dark?MINT:FILL;
+        if(index>1)PALE=dark?BRAND:Color.rgb((Color.red(MINT)+510)/3,(Color.green(MINT)+510)/3,(Color.blue(MINT)+510)/3);
+        if(!p.getString("wall","").isEmpty())CARD=(CARD&0xffffff)|0xe5000000;
     }
     int dp(float n) { return Math.round(n*density); }
     private int dim(int n) { return n<0?n:dp(n); }
@@ -125,7 +128,7 @@ final class Ui {
     LinearLayout hero(LinearLayout body) {
         LinearLayout hero=add(body,column(),12);
         GradientDrawable shade=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                BRAND==0xff103D3A?new int[]{0xff103B3B,0xff134B43,0xff0D3836}:new int[]{0xff102E56,0xff1B436D,0xff102E56});
+                new int[]{BRAND,FILL,BRAND});
         shade.setCornerRadius(dp(26));
         hero.setBackground(shade);
         return hero;

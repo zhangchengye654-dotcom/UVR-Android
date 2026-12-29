@@ -6,8 +6,8 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 import org.json.JSONObject;
 
-/** A delegated key can sign display data only. It never authenticates code,
- * download destinations, release versions or patch metadata. */
+/** The delegated key signs notices and, in a separate domain, UI and public mirror preferences.
+ * It never authenticates code, resource digests, release versions or patch metadata. */
 public final class NoticeCodec {
     private static final String PUBLIC="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnJJWRiZh0UoP02EqMvEwhPoJy+p4gry5KicF77PVcPslmp+x1TQuXuT4ee28Jv79MArxhdg1KP0we7rJI6gC3g==";
     public static byte[] payload(String body){

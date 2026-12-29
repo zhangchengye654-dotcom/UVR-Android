@@ -28,6 +28,7 @@ final class Decoder {
     static final class Info {
         int rate, channels;
         long duration;
+        Info(int rate,int channels){this.rate=rate;this.channels=channels;}
         Info(MediaFormat format) {
             rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE, 0);
             channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT, 0);

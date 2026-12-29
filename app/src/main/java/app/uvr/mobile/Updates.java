@@ -16,7 +16,7 @@ import org.json.*;
 import static app.uvr.mobile.Catalog.*;
 
 final class Updates {
-    static final String VERSION="2.2.0";
+    static final String VERSION="2.3.0";
     static final long PERIOD=12*3600000L;
     static final int JOB=203;
     static final AtomicBoolean checking=new AtomicBoolean();
@@ -56,13 +56,18 @@ final class Updates {
         if(!newer(v,VERSION)||!sha.matches("[0-9a-f]{64}")||size<1000000||size>1610612736L)return null;
         return new Asset(RELEASE+"v"+v+"/","UVR-Android-"+v+"-universal.apk",size,sha);
     }
+    static boolean visible(SharedPreferences p){
+        String target=p.getString("newsTarget","");
+        return (target.isEmpty()||target.equals(VERSION))&&p.getLong("newsStart",0)<=System.currentTimeMillis();
+    }
     static String bulletin(SharedPreferences p){
+        if(!visible(p))return "";
         long expires=p.getLong("newsExpires",0);
         return expires>0&&expires<=System.currentTimeMillis()?"":p.getString("bulletin","");
     }
     static boolean compact(SharedPreferences p){
         long expires=p.getLong("newsExpires",0);
-        return (expires<=0||expires>System.currentTimeMillis())&&p.getBoolean("compact",false);
+        return visible(p)&&(expires<=0||expires>System.currentTimeMillis())&&p.getBoolean("compact",false);
     }
     static Asset patch(Context c,Asset apk){
         if(apk==null)return null;
@@ -76,7 +81,8 @@ final class Updates {
     private static class Release {
         String version,hash,notes;
         long size;
-        JSONObject news,delta;
+        JSONObject news,delta,control;
+        long fresh;
         long issued;
         int route;
     }
@@ -110,11 +116,13 @@ final class Updates {
             verifier.update(payload.getBytes(StandardCharsets.UTF_8));
             if(!verifier.verify(Base64.getDecoder().decode(data.getString("signature"))))throw new IOException();
             r.notes=decode(notes);r.news=new JSONObject(decode(news));
-            if(data.has("mobile"))try{
-                JSONObject mobile=NoticeCodec.verified(data.getJSONObject("mobile"));
+            for(String field:new String[]{"mobile","timed"})if(!data.isNull(field))try{
+                JSONObject mobile=NoticeCodec.verified(data.getJSONObject(field));
                 if(mobile.getLong("issued")>=r.news.optLong("issued"))r.news=mobile;
             }catch(Exception ignored){}
             r.issued=r.news.optLong("issued");
+            if(data.has("control"))try{r.control=Control.verify(data.getJSONObject("control"));}catch(Exception ignored){}
+            r.fresh=Math.max(r.issued,r.control==null?0:r.control.optLong("issued"));
             if(data.has("delta"))try{
                 JSONObject d=data.getJSONObject("delta");
                 String bases=d.getString("bases"),sha=d.getString("sha256");
@@ -145,7 +153,7 @@ final class Updates {
                 Release r;
                 try{r=f.get();}catch(ExecutionException e){continue;}
                 if(best==null||newer(r.version,best.version)||r.version.equals(best.version)&&
-                        (r.issued>best.issued||r.issued==best.issued&&(r.route==1||best.news==null&&r.news!=null))){
+                        (r.fresh>best.fresh||r.fresh==best.fresh&&(r.route==1||best.news==null&&r.news!=null))){
                     best=r;
                     if(!newer(VERSION,r.version))deadline=Math.min(deadline,android.os.SystemClock.elapsedRealtime()+2200);
                 }
@@ -171,12 +179,14 @@ final class Updates {
                     message="线路数据较旧，请稍后重试";
                     return;
                 }
+                Control.store(p,edit,r.control);
                 if(r.news!=null&&r.issued>=p.getLong("newsIssued",0)){
                     String body=r.news.optString("text","").trim(),id=r.news.optString("id","");
                     if(id.length()<=64&&body.length()<=280)edit.putString("bulletin",body).putString("bulletinId",id)
                         .putBoolean("compact",r.news.optBoolean("compactHome",false))
                         .putLong("newsIssued",r.issued).putLong("newsExpires",r.news.optLong("expires"))
-                        .putInt("newsKind",r.news.optInt("kind"));
+                        .putLong("newsStart",r.news.optLong("start")).putString("newsTarget",r.news.optString("target"))
+                        .putBoolean("newsPin",r.news.optBoolean("pin")).putInt("newsKind",r.news.optInt("kind"));
                 }
                 edit.putLong("checked",System.currentTimeMillis()).putString("checkedVersion",VERSION).putString("checkedVia",via);
                 if(newer(v,VERSION)){
@@ -192,7 +202,7 @@ final class Updates {
                         notifyUpdate(c,message);
                         p.edit().putString("notified",v).apply();
                     }
-                    if(!a.exists(c)&&p.getBoolean("wifi",false)){
+                    if(!manual&&!a.exists(c)&&p.getBoolean("wifi",false)&&!Control.get(c).optBoolean("hold")){
                         ConnectivityManager cm=c.getSystemService(ConnectivityManager.class);
                         NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
                         if(caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)&&!cm.isActiveNetworkMetered())

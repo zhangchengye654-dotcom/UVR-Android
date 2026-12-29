@@ -5,7 +5,8 @@ class MobileWindow {
     using Plan = std::unique_ptr<kiss_fftr_state,decltype(&free)>;
     int bins, n, stride, steps, count;
     Plan forward, inverse;
-    vector<float> hann, time, scale, in, out;
+    vector<float> hann, time, scale, local;
+    float *in=nullptr, *out=nullptr;
     vector<kiss_fft_cpx> freq;
     JNIEnv* env;
     jobject engine, input, output;
@@ -16,7 +17,7 @@ public:
         steps(ultra?768:256), count((steps-1)*stride),
         forward(kiss_fftr_alloc(n,0,nullptr,nullptr),free),
         inverse(kiss_fftr_alloc(n,1,nullptr,nullptr),free),
-        hann(n), time(n), scale(count,0.f), in(4*bins*steps), out(in.size()), freq(bins+1),
+        hann(n), time(n), scale(count,0.f), freq(bins+1),
         env(e), engine(network) {
         if (!forward || !inverse) throw std::bad_alloc();
         for (int i=0;i<n;++i) hann[i]=float(0.5-0.5*cos(2*pi*i/n));
@@ -27,8 +28,24 @@ public:
         for(float& w:scale) w=1.f/(n*w);
         run=e->GetMethodID(e->GetObjectClass(network),"predict","(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)V");
         if(!run) throw runtime_error("无法初始化移动模型");
-        input=e->NewDirectByteBuffer(in.data(),in.size()*sizeof(float));
-        output=e->NewDirectByteBuffer(out.data(),out.size()*sizeof(float));
+        // Hexagon accepts a shared direct buffer. Write the spectrum straight
+        // into its first half and read the result from the second half.
+        const size_t size=4*bins*steps;
+        auto shared=e->GetMethodID(e->GetObjectClass(network),"shared","()Ljava/nio/ByteBuffer;");
+        if(!shared)throw runtime_error("无法初始化共享缓冲区");
+        jobject buf=e->CallObjectMethod(network,shared);
+        if(e->ExceptionCheck())throw runtime_error("无法分配共享缓冲区");
+        if(buf){
+            if(e->GetDirectBufferCapacity(buf)!=jlong(2*size*sizeof(float)))throw runtime_error("共享缓冲区大小不匹配");
+            in=static_cast<float*>(e->GetDirectBufferAddress(buf));
+        }else{
+            local.resize(2*size);
+            in=local.data();
+        }
+        if(!in)throw std::bad_alloc();
+        out=in+size;
+        input=e->NewDirectByteBuffer(in,size*sizeof(float));
+        output=e->NewDirectByteBuffer(out,size*sizeof(float));
         if(!input || !output) throw std::bad_alloc();
     }
     int size() const { return count; }

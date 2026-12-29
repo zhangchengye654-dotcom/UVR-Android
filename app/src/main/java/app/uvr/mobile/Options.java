@@ -12,17 +12,19 @@ final class Options {
     final int model,output,codec,kbps,gpu,threads,segment,overlap,folder;
     final boolean keep,denoise,normalize,stamp,ensemble,dereverb;
     final String path;
-    Options(Context c) {
+    Options(Context c){this(c,-1);}
+    Options(Context c,int forced) {
         SharedPreferences p=TrackPair.prefs(c);
-        int id=p.getInt("model",2);
+        int id=forced>=0?forced:p.getInt("model",2);
         model=Catalog.ready(c,id)&&id!=5?id:0;
-        int o=p.getInt("output",0);
+        int o=forced>=0?0:p.getInt("output",0);
         output=o;
-        dereverb=o!=2&&p.getBoolean("dereverb",false);
+        dereverb=forced<0&&o!=2&&p.getBoolean("dereverb",false);
         codec=p.getInt("codec",0);
         kbps=p.getInt("kbps",192);
         gpu=p.getInt("gpu",0);
-        threads=p.getInt("threads",0);
+        int cpu=p.getInt("threads",0);
+        threads=cpu==0&&p.getBoolean("charging",false)&&c.getSystemService(android.os.BatteryManager.class).isCharging()?Math.min(4,Runtime.getRuntime().availableProcessors()):cpu;
         segment=p.getInt("segment",0);
         overlap=p.getInt("overlap",0);
         folder=p.getInt("folder",0);
@@ -30,9 +32,10 @@ final class Options {
         keep=lossy() && p.getBoolean("keep",false);
         denoise=p.getBoolean("denoise",false);
         normalize=p.getBoolean("normalize",false);
-        ensemble=p.getBoolean("ensemble",false);
+        ensemble=forced<0&&p.getBoolean("ensemble",false);
         stamp=p.getBoolean("stamp",false);
     }
+    String signature(){return Arrays.asList(model,output,threads,gpu,segment,denoise,overlap,ensemble,dereverb).toString();}
     boolean lossy(){return codec==0||codec==3;}
     int count() {return output==0?2:output==3?3:1;}
     String type(){return codec==0?"M4A · "+kbps+" kbps":codec==3?"MP3 · "+kbps+" kbps":codec==1?"WAV":"FLAC";}

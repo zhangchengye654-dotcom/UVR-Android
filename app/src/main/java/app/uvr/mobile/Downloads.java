@@ -14,11 +14,10 @@ final class Downloads {
     static volatile int active=-1,revision;
     static volatile String status="";
     static volatile boolean paused;
-    static volatile HttpURLConnection connection;
+    static volatile boolean succeeded;
     static void pause(){
         paused=true;FastDownload.cancel();
-        HttpURLConnection h=connection;
-        if(h!=null)new Thread(h::disconnect).start();
+
     }
     static final String[] PROXIES={"https://gh-proxy.com/","https://ghproxy.net/"};
     static HttpURLConnection open(String address,long from,boolean metadata)throws IOException{
@@ -70,36 +69,6 @@ final class Downloads {
             if(!a.hash.equalsIgnoreCase(hex.toString()))throw new IOException("文件校验失败，请重新下载");
         } catch(NoSuchAlgorithmException e){throw new IOException("缺少校验支持",e);}
     }
-    static void fetch(Context c,Asset a,String address,String route)throws IOException{
-        File tmp=a.part(c);
-        long offset=tmp.length();
-        if(offset>=a.size)offset=0;
-        status="正在连接 · "+route;
-        try{
-            connection=open(address,offset,false);
-            if(paused)throw new IOException();
-            if(connection.getResponseCode()==200)offset=0;
-            else if(!String.valueOf(connection.getHeaderField("Content-Range")).startsWith("bytes "+offset+"-"))
-                throw new IOException("线路不支持续传");
-            long length=connection.getContentLengthLong();
-            if(length>0&&length!=a.size-offset)throw new IOException("线路返回的安装包大小不符");
-            if(tmp.getParentFile().getUsableSpace()<a.size-offset+4194304)throw new IOException("可用空间不足");
-            try(InputStream in=connection.getInputStream();
-                OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp,offset>0))){
-                byte[] b=new byte[131072];int n;long done=offset;
-                while(!paused&&(n=in.read(b))!=-1){
-                    if(done==0&&(n>=1&&b[0]!='P'||n>=2&&b[1]!='K'))throw new IOException("线路未返回安装包");
-                    done+=n;if(done>a.size)throw new IOException("文件过大，已停止");
-                    out.write(b,0,n);
-                    status=route+" · "+done*100/a.size+"%  ·  "+done/1000000+" / "+(a.size+999999)/1000000+" MB";
-                }
-            }
-        }finally{if(connection!=null)connection.disconnect();connection=null;}
-        if(paused||tmp.length()<a.size)throw new IOException("连接已断开，可继续下载");
-        status="正在校验安装包…";
-        try{verify(a,tmp);}catch(IOException e){tmp.delete();throw e;}
-        if(!tmp.renameTo(a.file(c)))throw new IOException("文件保存失败");
-    }
     static long prune(Context c,Asset next,boolean all){
         long released=0;
         synchronized(Downloads.class){
@@ -119,7 +88,7 @@ final class Downloads {
     }
     static synchronized boolean start(Context context,Asset apk,Runnable done,boolean full){
         if(active>=0||apk==null)return false;
-        active=8;paused=false;status="正在准备…";revision++;
+        active=8;paused=false;succeeded=false;status="正在准备…";revision++;
         Context c=context.getApplicationContext();
         IO.execute(()->{
             try{
@@ -147,7 +116,7 @@ final class Downloads {
                 Updates.validate(c,apk);
                 Updates.installRequested=true;
                 Updates.notifyUpdate(c,"更新已下载，点按确认安装");
-                status="安装包已校验";
+                succeeded=true;status="安装包已校验";
             }catch(Exception e){
                 String msg=String.valueOf(e.getMessage());
                 status=paused?"已暂停，可继续下载":msg.matches(".*[一-龥].*")?msg:"下载失败，请切换线路重试";

@@ -77,7 +77,7 @@ final class Catalog {
         if(id<=0||id>=MODELS.length||Downloads.active>=0)return;
         Asset a=MODELS[id];a.file(c).delete();a.part(c).delete();RangeTransfer.map(a.part(c)).delete();
         SharedPreferences p=TrackPair.prefs(c);
-        SharedPreferences.Editor ed=p.edit();
+        SharedPreferences.Editor ed=p.edit().remove("presetName");
         if(p.getInt("model",2)==id)ed.putInt("model",0);
         if(id==5&&p.getInt("output",0)==3)ed.putInt("output",0);
         if(id==8)ed.putBoolean("dereverb",false);

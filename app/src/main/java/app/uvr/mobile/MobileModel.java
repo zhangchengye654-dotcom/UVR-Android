@@ -27,12 +27,12 @@ final class MobileModel implements AutoCloseable {
             catch(RuntimeException | LinkageError e){ close(); throw e; }
         }
     }
+    ByteBuffer shared(){return accelerator==null?null:accelerator.shared();}
     void predict(ByteBuffer in,ByteBuffer out)throws IOException {
+        if(accelerator!=null){accelerator.predict(in,out);return;}
         FloatBuffer x=in.order(ByteOrder.nativeOrder()).asFloatBuffer();
         FloatBuffer y=out.order(ByteOrder.nativeOrder()).asFloatBuffer();
-        if(accelerator!=null) {
-            accelerator.predict(in,out);
-        } else {
+        {
             Tensor result=module.forward(EValue.from(Tensor.fromBlob(x,shape)))[0].toTensor();
             if(result.numel()!=y.capacity()) throw new IOException("模型尺寸不匹配");
             result.copyDataInto(y);

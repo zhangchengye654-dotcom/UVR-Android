@@ -65,16 +65,16 @@ final class RangeTransfer {
     void start(int limit)throws IOException{
         initial=restore();count.set(initial);
         if(file.getParentFile().getUsableSpace()<size-initial+4194304)throw new IOException("可用空间不足");
-        if(initial==size)return;
         long header;
         try(RandomAccessFile out=new RandomAccessFile(map(file),"rw")){
             out.writeUTF(identity);header=out.getFilePointer();
             for(int length:saved)out.writeInt(length);
             out.setLength(out.getFilePointer());out.getFD().sync();
         }
+        if(initial==size)return;
         started=System.nanoTime();
         int pending=0;for(int i=0;i<saved.length;i++)if(saved[i]!=length(i))pending++;
-        workers=Math.max(1,Math.min(pending,Math.min(limit,6)));
+        workers=Math.max(1,Math.min(pending,Math.min(limit,8)));
         ExecutorService pool=Executors.newFixedThreadPool(workers);
         for(int i=0;i<workers;i++)pool.execute(()->{
             try(RandomAccessFile out=new RandomAccessFile(file,"rw");

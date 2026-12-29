@@ -56,7 +56,7 @@ final class Models {
         new FastDownload(c,a,name(id)).fetch(c);
     }
     static void select(Context c,int id){
-        SharedPreferences.Editor e=TrackPair.prefs(c).edit();
+        SharedPreferences.Editor e=TrackPair.prefs(c).edit().remove("presetName");
         if(id==5)e.putInt("output",3);
         else if(id==8)e.putBoolean("dereverb",true);
         else e.putInt("model",id);
@@ -66,13 +66,13 @@ final class Models {
         Context c=context.getApplicationContext();
         synchronized(Downloads.class){
             if(active>=0)return false;
-            active=10+id;downloading=id;paused=false;status="准备模型…";revision++;
+            succeeded=false;active=10+id;downloading=id;paused=false;status="准备模型…";revision++;
         }
         IO.execute(()->{
             try{
                 if(id==0){
                     for(int k:new int[]{2,6,7,3,5,8,1,4}){
-                        if(k==4&&!npu())continue;
+                        if(k==4&&!npu()||Control.hidden(c,k))continue;
                         if(paused)throw new IOException();downloading=k;download(c,k,local);
                     }
                     status="可用模型已全部安装";
@@ -81,6 +81,7 @@ final class Models {
                     if(use)select(c,id);
                     status=name(id)+(use?" 已启用":" 已安装");
                 }
+                succeeded=true;
             }catch(Exception e){
                 String m=String.valueOf(e.getMessage());
                 status=paused?"已暂停，点模型可继续":m.matches(".*[一-龥].*")?m:"模型准备失败，请重试";

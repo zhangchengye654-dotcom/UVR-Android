@@ -39,6 +39,8 @@ final class Artwork extends View {
         c.translate((getWidth()-24*scale)/2,(getHeight()-24*scale)/2);
         c.scale(scale,scale);
         switch (icon) {
+            case "house":line(c,3,11,12,3,21,11,21,21,14,21,14,14,10,14,10,21,3,21,3,11);break;
+            case "download":line(c,12,3,12,15);line(c,6,10,12,16,18,10);line(c,3,15,3,21,21,21,21,15);break;
             case "mark":
                 p.setStyle(Paint.Style.FILL);
                 c.drawRoundRect(0,0,24,24,7,7,p);
@@ -110,6 +112,17 @@ final class Artwork extends View {
     // One source separates into two differently coloured bands.
     private void wave(Canvas c) {
         float w=getWidth(), h=getHeight(), density=getResources().getDisplayMetrics().density;
+        int style=Routes.prefs(getContext()).getInt("wave",0);
+        if(style==1){
+            p.setStrokeWidth(2*density);
+            for(int j=0;j<2;j++){
+                Path path=new Path();p.setColor(j==0?color:PEACH);
+                for(int i=0;i<=100;i++){
+                    float y=h*(.5f+(float)(Math.sin(i*.18+j*2)*Math.sin(i*Math.PI/100)*.34));
+                    if(i==0)path.moveTo(0,y);else path.lineTo(i*w/100,y);
+                }c.drawPath(path,p);
+            }return;
+        }
         float step=Math.max(3.7f*density,w/93);
         p.setStrokeWidth(step*.55f);
         for (float x=step/2;x<w;x+=step) {
@@ -125,7 +138,7 @@ final class Artwork extends View {
                 float height=(float)(h*(.018+(.1+.31*peak+.097*smooth)*(.2+.8*rnd))*
                         (.7+.3*smooth)*factor);
                 if (factor<=0) continue;
-                p.setColor(band==0?MINT:PEACH);
+                p.setColor(band==0?color:PEACH);if(style==2){mid=h*.52f; height*=1.35f;if(band==1)continue;}
                 p.setAlpha((int)(245*Math.min(1,Math.min(r,1-r)*10)*factor));
                 c.drawLine(x,mid-height,x,mid+height,p);
             }
