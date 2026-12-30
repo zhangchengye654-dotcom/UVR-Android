@@ -41,19 +41,19 @@ final class Personal {
         Routes.prefs(a).edit().putInt("icon",id).apply();
     }
     static final String[] bools={"expert","dense","blur","thermal","vibrate","denoise","ensemble","normalize","dereverb","stamp","keep","minimal","charging","announcements"};
-    static final String[] keys={"model","output","codec","folder","kbps","gpu","overlap","segment","threads","workers","theme","accent","wave","opacity","homeOrder"};
-    static final int[][] legal={{0,1,2,3,4,6,7},{0,1,2,3},{0,1,2,3},{0,1,2,3},{96,128,160,192,256,320},{0,1,2},{0,10,25,50},{0,64,96,128,192,256},{0,1,2,3,4,6},{0,1,2,4,6,8},{0,1,2},{0,1,2,3,4},{0,1,2},{20,35,50,70,90},{0,1,2}};
+    static final String[] keys={"model","output","codec","folder","kbps","gpu","overlap","segment","threads","detail","workers","theme","accent","wave","opacity","homeOrder"};
+    static final int[][] legal={{0,1,2,3,4,6,7},{0,1,2,3},{0,1,2,3},{0,1,2,3},{96,128,160,192,256,320},{0,1,2},{0,10,25,50},{0,64,96,128,192,256},{0,1,2,3,4,6},{0,1,2},{0,1,2,4,6,8},{0,1,2},{0,1,2,3,4},{0,1,2},{20,35,50,70,90},{0,1,2}};
     static JSONObject pack(SharedPreferences p,boolean preset)throws Exception{
         JSONObject data=new JSONObject().put("uvr",1);
         Map<String,?> all=p.getAll();
-        for(int i=0;i<(preset?9:keys.length);i++)data.put(keys[i],all.get(keys[i]));
+        for(int i=0;i<(preset?10:keys.length);i++)data.put(keys[i],all.get(keys[i]));
         for(String key:bools)if(!preset||Arrays.asList("denoise","ensemble","normalize","dereverb","keep","stamp").contains(key))data.put(key,all.get(key));
         return data;
     }
     static void apply(SharedPreferences p,JSONObject data,boolean preset)throws Exception{
         if(data.getInt("uvr")!=1)throw new IOException();
         SharedPreferences.Editor e=p.edit().remove("presetName");
-        for(int i=0;i<(preset?9:keys.length);i++){
+        for(int i=0;i<(preset?10:keys.length);i++){
             String key=keys[i];if(!data.has(key)){e.remove(key);continue;}
             int v=data.getInt(key);boolean ok=false;for(int n:legal[i])if(n==v)ok=true;
             if(!ok)throw new IOException();e.putInt(key,v);

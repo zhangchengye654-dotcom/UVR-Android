@@ -390,10 +390,11 @@ int16_t toShort(float x) {
 }
 
 #include "mobile.h"
+#include "detail.h"
 
 int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,int ch,
                  int vocals,int music,int id,const std::string& file,bool small,jobject mobile,bool ultra,
-                 int gpuMode,int blend,int segment,int threads,bool denoise,int start,int duration,int64_t resume) {
+                 int gpuMode,int blend,int segment,int threads,bool denoise,int start,int duration,int64_t resume,bool detail,int guideFd) {
     jmethodID progress=env->GetMethodID(env->GetObjectClass(job),"onFrames","(JJ)Z");
     jmethodID backend=env->GetMethodID(env->GetObjectClass(job),"onGpu","(Z)V");
     jmethodID mdxEvent=env->GetMethodID(env->GetObjectClass(job),"onMdxEvent","(IJ)Z");
@@ -427,7 +428,16 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
     else if(blend>0) overlap=((maxSteps-1)*hop-2*trim)*blend/100;
     else overlap=small ? (hq?12288:8192) : (hq?18432:10240);
     Fourier plan(fft);
-    vector<float> mix,primary,tail;
+    std::unique_ptr<InstrumentDetail> restore;
+    std::unique_ptr<Audio> guide;
+    if(detail && music>=0 && id!=5 && id!=8){
+        restore=std::make_unique<InstrumentDetail>();
+        if(guideFd>=0){
+            guide=std::make_unique<Audio>(guideFd,rate,2,true,0,0);
+            if(guide->frames!=audio.frames)throw runtime_error("参考伴奏长度不匹配");
+        }
+    }
+    vector<float> mix,primary,tail,reference;
     vector<int16_t> v,m;
     int previousSteps=0;
     if(resume<0 || resume>=audio.frames) resume=0;
@@ -541,6 +551,10 @@ int64_t separate(JNIEnv* env,jobject job,AAssetManager* assets,int input,int sr,
                 if(!stage(4,elapsedMs(probe)))return 0;
             }
         }
+        if(restore){
+            if(guide)guide->readBlock(pos,valid,reference);
+            restore->apply(mix.data()+2*pad,primary,residualVocal,guide?reference.data():nullptr);
+        }
         for(int i=0;i<int(tail.size()/2);++i) {
             float f=float(.5-.5*cos(pi*(i+.5)/overlap));
             for(int k=2*i;k<2*i+2;++k) primary[k]=tail[k]+f*(primary[k]-tail[k]);
@@ -612,7 +626,7 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env,jobject job,jobject mgr,
         jint input,jint sr,jint ch,jint vocals,jint music,jint id,jstring path,jboolean small,
         jobject mobile,jboolean ultra,jint gpu,jint overlap,jint segment,jint threads,
-        jboolean denoise,jint start,jint duration,jlong resume) {
+        jboolean denoise,jint start,jint duration,jlong resume,jboolean detail,jint guideFd) {
     try {
         configure();
         std::string file;
@@ -622,7 +636,7 @@ Java_app_uvr_mobile_SeparationService_runNative(JNIEnv* env,jobject job,jobject 
             file=p;env->ReleaseStringUTFChars(path,p);
         }
         return separate(env,job,AAssetManager_fromJava(env,mgr),input,sr,ch,vocals,music,id,file,small,
-            mobile,ultra,gpu,overlap,segment,threads,denoise,start,duration,resume);
+            mobile,ultra,gpu,overlap,segment,threads,denoise,start,duration,resume,detail,guideFd);
     } catch (const std::bad_alloc&) {
         env->ThrowNew(env->FindClass("java/io/IOException"),"可用内存不足，请关闭其他应用并使用快速模式");
     } catch (const std::exception& e) {

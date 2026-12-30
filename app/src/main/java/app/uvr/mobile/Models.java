@@ -4,6 +4,8 @@ import android.content.*;
 import android.net.Uri;
 import android.os.*;
 import java.io.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import static app.uvr.mobile.Catalog.*;
 import static app.uvr.mobile.Downloads.*;
 
@@ -11,6 +13,53 @@ import static app.uvr.mobile.Downloads.*;
 final class Models {
     static final String[] ROUTES={"自动测速","备用 1","备用 2","GitHub 直连"};
     static volatile int downloading;
+    static final int DETAIL_PACK=9;
+    // Two fixed, stored entries. Never use an archive-provided path on disk.
+    // Stage separately so a failed import cannot damage a resumable download.
+    private static void detailPack(Context c,Uri uri)throws IOException{
+        if(uri==null)throw new IOException("请选择伴奏模型包");
+        int[] ids={3,Options.GUIDE};
+        long required=4194304;
+        for(int id:ids)if(!ready(c,id))required+=MODELS[id].size;
+        if(c.getFilesDir().getUsableSpace()<required)throw new IOException("空间不足，请预留 "+mb(required));
+        byte[] buf=new byte[131072];
+        try(InputStream stream=c.getContentResolver().openInputStream(uri)){
+            if(stream==null)throw new IOException("无法读取模型包");
+            try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(stream,buf.length))){
+                for(int id:ids){
+                    if(paused)throw new IOException();
+                    Asset a=MODELS[id];
+                    ZipEntry entry=zip.getNextEntry();
+                    if(entry==null||!a.name.equals(entry.getName())||entry.getMethod()!=ZipEntry.STORED||
+                            entry.getSize()!=a.size||entry.getCompressedSize()!=a.size)
+                        throw new IOException("请选择完整的 UVR 伴奏模型包 ZIP，无需解压");
+                    downloading=id;
+                    File tmp=new File(c.getFilesDir(),a.name+".import");
+                    try{
+                        boolean installed=ready(c,id);
+                        try(OutputStream out=installed?null:new FileOutputStream(tmp)){
+                            long count=0;
+                            while(count<a.size){
+                                if(paused)throw new IOException();
+                                int n=zip.read(buf,0,(int)Math.min(a.size-count,buf.length));
+                                if(n<=0)throw new IOException("模型包不完整");
+                                if(out!=null)out.write(buf,0,n);
+                                count+=n;
+                                status=(installed?"已安装 · 跳过 ":"本地导入 · ")+name(id)+" "+(100*count/a.size)+"%";
+                            }
+                        }
+                        zip.closeEntry();
+                        if(installed)continue;
+                        status="正在校验 · "+name(id);
+                        verify(a,tmp);
+                        if(paused)throw new IOException();
+                        if(!tmp.setReadOnly()||!tmp.renameTo(a.file(c)))throw new IOException("无法保存模型");
+                        a.part(c).delete();RangeTransfer.map(a.part(c)).delete();
+                    }finally{tmp.delete();}
+                }
+            }
+        }
+    }
     static void save(Context c,int id,InputStream stream,long from,String source)throws IOException{
         Asset a=MODELS[id];
         long now=SystemClock.elapsedRealtime(),begin=now,count=from;
@@ -59,7 +108,10 @@ final class Models {
         SharedPreferences.Editor e=TrackPair.prefs(c).edit().remove("presetName");
         if(id==5)e.putInt("output",3);
         else if(id==8)e.putBoolean("dereverb",true);
-        else e.putInt("model",id);
+        else {
+            e.putInt("model",id);
+            if(!Options.canGuide(id)&&TrackPair.prefs(c).getInt("detail",0)==2)e.putInt("detail",1);
+        }
         e.apply();
     }
     static boolean start(Context context,int id,Uri local,boolean use){
@@ -70,7 +122,10 @@ final class Models {
         }
         IO.execute(()->{
             try{
-                if(id==0){
+                if(id==DETAIL_PACK){
+                    detailPack(c,local);
+                    status="保真模型就绪 · 请在首页选择伴奏保真或精细融合";
+                }else if(id==0){
                     for(int k:new int[]{2,6,7,3,5,8,1,4}){
                         if(k==4&&!npu()||Control.hidden(c,k))continue;
                         if(paused)throw new IOException();downloading=k;download(c,k,local);
@@ -84,7 +139,7 @@ final class Models {
                 succeeded=true;
             }catch(Exception e){
                 String m=String.valueOf(e.getMessage());
-                status=paused?"已暂停，点模型可继续":m.matches(".*[一-龥].*")?m:"模型准备失败，请重试";
+                status=paused?(id==DETAIL_PACK?"已取消导入，可重新选择模型包":"已暂停，点模型可继续"):m.matches(".*[一-龥].*")?m:"模型准备失败，请重试";
             }finally{downloading=0;active=-1;revision++;}
         });
         return true;

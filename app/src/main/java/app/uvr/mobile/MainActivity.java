@@ -94,8 +94,17 @@ public final class MainActivity extends Activity {
     }
     void compare(boolean repair){
         ArrayList<Integer> ids=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
-        for(int i:new int[]{0,2,3,4,6,7,1})if(Catalog.ready(this,i)){ids.add(i);names.add(Options.NAMES[i]);}
-        if(ids.size()<2&&!repair){toast("先安装另一个模型即可对比");page(2);return;}
+        Options current=new Options(this);
+        int base=current.model;
+        ids.add(base);
+        ids.add(Options.choice(base,1));
+        if(Options.canGuide(base)&&Catalog.ready(this,Options.GUIDE))ids.add(Options.choice(base,2));
+        for(int i:new int[]{0,2,3,4,6,7,1})if(i!=base&&Catalog.ready(this,i))ids.add(i);
+        if(base!=3&&Catalog.ready(this,3)){
+            ids.add(Options.choice(3,1));
+            if(Catalog.ready(this,Options.GUIDE))ids.add(Options.choice(3,2));
+        }
+        for(int code:ids)names.add(Options.title(code)+(code==base?" · 原版":""));
         LinearLayout form=ui.column();ui.pad(form,21,6);
         int max=(int)Math.min(Integer.MAX_VALUE,(repair?result.duration:duration)/1000);
         TextView t=ui.add(form,ui.txt("",15,INK,true),0);
@@ -111,8 +120,8 @@ public final class MainActivity extends Activity {
             LinearLayout b=ui.flex(times,ui.button(n+" 秒",null,PALE,GREEN,v->{length[0]=n;update.run();}));ui.gap(times,3);
         }
         update.run();
-        ui.add(form,ui.txt(repair?"只重算选区并进行短交叉淡化，生成新的双轨副本。优先使用无损原轨，有损音频会再次编码。":"选择 2～4 个模型，各生成一组人声和伴奏，可在同一播放位置切换。",13,MUTE,false),10);
-        boolean[] use=new boolean[ids.size()];use[0]=true;if(ids.size()>1)use[1]=true;
+        ui.add(form,ui.txt(repair?"只重算选区并进行短交叉淡化，生成新的双轨副本。优先使用无损原轨，有损音频会再次编码。":"选择 2～4 个方案，切换音轨会保留进度。可直接对比原模型与伴奏保真。",13,MUTE,false),10);
+        boolean[] use=new boolean[ids.size()];use[0]=true;use[current.detail==2&&ids.contains(Options.choice(base,2))?2:1]=true;
         int[] one={0};
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(repair?"局部重新分离":"对比试听").setView(form);
         if(repair)dialog.setSingleChoiceItems(names.toArray(new String[0]),0,(d,k)->one[0]=k);
@@ -121,7 +130,7 @@ public final class MainActivity extends Activity {
             if(busy()||input==null)return;
             ArrayList<Integer> selected=new ArrayList<>();
             for(int i=0;i<ids.size();i++)if(repair?i==one[0]:use[i])selected.add(ids.get(i));
-            if(!repair&&(selected.size()<2||selected.size()>4)){toast("请选择 2～4 个模型");return;}
+            if(!repair&&(selected.size()<2||selected.size()>4)){toast("请选择 2～4 个方案");return;}
             int count=selected.size();
             Uri[] uris=new Uri[count];String[] titles=new String[count];
             Arrays.fill(uris,input);Arrays.fill(titles,fileName);
@@ -137,11 +146,12 @@ public final class MainActivity extends Activity {
         String[] expertNames={"MDX-Net 1","Inst HQ 3","Standard · CPU","RoFormer · CPU","Ultra · Hexagon","KARA","Inst HQ 5 · MDX","Voc FT · MDX"};
         String[] simple={"断网可用，适合日常分离","侧重伴奏细节","长音频优先，速度快","尝试减少串音","使用骁龙加速，异常时回退","三轨","优先保留乐器细节","优先保留人声细节"};
         Runnable[] rows={
-            ()->studio.row(expert?"参数预设":"智能模式",prefs.getString("presetName","选择方案"),expert?"融合、重叠、线程与模型组合":"选人声、伴奏、干声或低功耗等用途",studio::presets),
+            ()->studio.row(expert?"参数预设":"智能模式",prefs.getString("presetName","选择方案"),expert?"融合、重叠、线程与模型组合":"伴奏保真、精细融合、人声、低功耗等",studio::presets),
             ()->studio.row("分离模型",Options.NAMES[o.model],(expert?expertNames:simple)[o.model]+(o.ensemble?" + 融合":"")+(o.dereverb?" + 去混响":""),()->page(2)),
             ()->studio.row("导出设置",o.summary(),Options.OUTPUT[o.output]+"   ·   "+o.estimate(batch.size()>1?0:duration,o.keep),()->page(3))
         };
         int start=prefs.getInt("homeOrder",0);for(int i=0;i<3;i++)rows[(start+i)%3].run();
+        studio.detailRow(o);
     }
     private void sample(){
         LinearLayout box=ui.column();ui.pad(box,22,12);
@@ -382,7 +392,8 @@ public final class MainActivity extends Activity {
         if(code>=80&&code<=82&&data.getData()!=null){Personal.file(this,code,data.getData());return;}
         if(code==71&&data.getData()!=null){
             int id=prefs.getInt("importId",0);
-            Models.start(this,id,data.getData(),id!=0);showTransfer();return;
+            if(!Models.start(this,id,data.getData(),id!=0&&id!=Models.DETAIL_PACK))toast("请先等待当前下载完成");
+            showTransfer();return;
         }
         if(code!=PICK)return;
         ArrayList<Uri> items=new ArrayList<>();ClipData clip=data.getClipData();
@@ -553,7 +564,7 @@ public final class MainActivity extends Activity {
             }
         }
         if(input!=null&&!loading&&batch.size()<2&&duration>1000)
-            ui.add(body,ui.button("多模型同步试听","layers",PALE,GREEN,v->compare(false)),8);
+            ui.add(body,ui.button("对比试听 · 原版与保真","layers",PALE,GREEN,v->compare(false)),8);
         int recommended=config.optInt("model");
         if(recommended>0&&recommended<Catalog.MODELS.length&&!Control.hidden(this,recommended)&&(recommended!=4||Catalog.npu()))
             studio.row("推荐模型",Catalog.name(recommended),"查看模型说明与下载选项",()->page(2));
@@ -591,8 +602,8 @@ public final class MainActivity extends Activity {
         LinearLayout stats=ui.add(card,ui.row(),12);
         timing=ui.flex(stats,ui.txt("",13,WHITE,false));
         eta=ui.add(stats,ui.txt("",13,SUBTLE,false),W,W,0);
-        ui.section(body,job.benchmark?"本机性能测试":job.compare!=null?"多模型试听  ·  "+job.opt.summary():
-                job.old==null?Options.NAMES[job.opt.model]+"  ·  "+job.opt.summary():"处理音轨  ·  "+job.opt.summary());
+        ui.section(body,job.benchmark?"本机性能测试":job.compare!=null?"对比试听  ·  "+job.opt.summary():
+                job.old==null?job.opt.name()+"  ·  "+job.opt.summary():"处理音轨  ·  "+job.opt.summary());
         ui.add(body,ui.txt(job.benchmark?"使用 6 秒本机测试信号，完成后显示每种方案的耗时。":"可以切到后台继续处理。完成后自动保存到 "+job.opt.path+"。",14,MUTE,false),10);
         if(job.old==null&&!job.benchmark){
             LinearLayout pause=ui.add(body,ui.button(job.paused?"继续分离":"暂停分离",null,PALE,GREEN,v->{
@@ -649,7 +660,7 @@ public final class MainActivity extends Activity {
             for(TrackPair old:TrackPair.recent(this)){
                 if(old.date<result.date&&old.name.equals(result.name)&&old.clip==result.clip&&old.duration==result.duration&&
                    Arrays.equals(old.labels,result.labels)&&compared.add(old.mode)){
-                    ui.rule(panel,10);ui.add(panel,ui.txt("上次试听 · "+old.mode,14,GREEN,true),12);
+                    ui.rule(panel,10);ui.add(panel,ui.txt("同段试听 · "+old.mode,14,GREEN,true),12);
                     for(int k=0;k<old.tracks.length;k++)track(panel,old.tracks[k],old.labels[k],old.format);
                     if(compared.size()>=4)break;
                 }
@@ -684,14 +695,14 @@ public final class MainActivity extends Activity {
         if(result.tracks.length>1){ui.gap(tools,8);ui.flex(tools,ui.button("混音",null,CARD,GREEN,v->remix(true)));}
         if(input!=null&&result.clip<0&&result.tracks.length==2&&result.duration>1000)
             ui.add(body,ui.button("局部重新分离",null,PALE,GREEN,v->compare(true)),10);
-        if(input!=null&&result.clip>=0)ui.add(body,ui.button("选用试听模型处理全曲",null,PALE,GREEN,v->{
+        if(input!=null&&result.clip>=0)ui.add(body,ui.button("选用试听方案处理全曲",null,PALE,GREEN,v->{
             ArrayList<String> choices=new ArrayList<>();
-            for(TrackPair old:TrackPair.recent(this))if(old.clip==result.clip&&old.name.equals(result.name)&&Arrays.asList(Options.NAMES).contains(old.mode)&&!choices.contains(old.mode))choices.add(old.mode);
+            for(TrackPair old:TrackPair.recent(this))if(old.clip==result.clip&&old.duration==result.duration&&old.name.equals(result.name)&&Options.codeOf(old.mode)>=0&&!choices.contains(old.mode))choices.add(old.mode);
             if(choices.isEmpty()){toast("请在模型页选择模型");return;}
-            new AlertDialog.Builder(this).setTitle("选择模型").setItems(choices.toArray(new String[0]),(d,i)->{
-                int model=Arrays.asList(Options.NAMES).indexOf(choices.get(i));
-                if(!Catalog.ready(this,model)){page(2);return;}
-                Models.select(this,model);prefs.edit().putInt("output",0).putBoolean("dereverb",false).putBoolean("ensemble",false).remove("presetName").apply();
+            new AlertDialog.Builder(this).setTitle("选择试听方案").setItems(choices.toArray(new String[0]),(d,i)->{
+                int code=Options.codeOf(choices.get(i)),model=Options.idOf(code),level=Options.levelOf(code);
+                if(!Catalog.ready(this,model)||level==2&&!Catalog.ready(this,Options.GUIDE)){page(2);return;}
+                Models.select(this,model);prefs.edit().putInt("detail",level).putInt("output",0).putBoolean("dereverb",false).putBoolean("ensemble",false).remove("presetName").apply();
                 clipDuration=0;start();
             }).show();
         }),10);

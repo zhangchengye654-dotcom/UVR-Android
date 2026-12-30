@@ -34,7 +34,9 @@ final class Studio {
     }
     SharedPreferences.Editor setting(String key){
         SharedPreferences.Editor e=p.edit();
-        if(key.matches("model|output|threads|gpu|overlap|segment|denoise|dereverb|ensemble"))e.remove("presetName");
+        if(key.matches("model|output|threads|gpu|overlap|segment|denoise|dereverb|ensemble|detail"))e.remove("presetName");
+        if(key.equals("ensemble"))e.remove("detail");
+        if(key.equals("detail"))e.remove("ensemble");
         return e;
     }
     void toggle(String text,String key,boolean def,String detail){
@@ -65,10 +67,51 @@ final class Studio {
             if(key.equals("theme")||key.equals("accent")||key.equals("opacity"))a.recreate();else a.refresh();
         }));
     }
-    final String[] presets={"默认快速","极速分离","高品质人声","高品质伴奏","极致分离","纯净干声","KTV 伴奏","低功耗"};
-    final int[] models={0,2,7,6,3,7,6,2};
+    void detailRow(Options opts){
+        boolean expert=p.getBoolean("expert",false);
+        String hint=opts.output==1?"当前只导出人声，保真处理已暂停。":
+            opts.detail==2?"额外运行 Inst HQ 3，保护高频并减少部分串音。耗时更长。":
+            opts.detail==1?"保留乐器尾音和空间感，可能多留少量人声。":
+            "想听清鼓镲和尾音，可试伴奏保真。也可以先对比 15 秒。";
+        row("伴奏细节",opts.output==1?"仅人声":Options.DETAIL[opts.detail],hint,()->{
+            if(opts.output==1){a.toast("请先选择包含伴奏的导出方式");a.page(3);return;}
+            String[] items={"关闭 · 保持原分离方式",
+                    expert?"伴奏保真 · 单模型，按频段修正中置与侧声道":"伴奏保真 · 当前模型，只分离一次",
+                    expert?"精细融合 · Ultra 或 NPU + Inst HQ 3":"精细融合 · "+(opts.model==4?"骁龙 NPU":"Ultra")+" 加 HQ 3，更慢"};
+            choose("伴奏细节",items,opts.detail,level->{
+                if(level==opts.detail)return;
+                int model=level==2&&!Options.canGuide(opts.model)?3:opts.model;
+                if(level==2&&!ensureDetail(model,true))return;
+                SharedPreferences.Editor e=setting("detail").putInt("detail",level);
+                if(level==2)e.putInt("model",model);
+                e.apply();a.refresh();
+            });
+        });
+    }
+    void importPack(){
+        if(Downloads.active>=0||a.busy()){a.toast("请先等待当前任务完成");return;}
+        p.edit().putInt("importId",Models.DETAIL_PACK).apply();
+        try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),71);}
+        catch(RuntimeException ex){a.toast("无法打开文件选择器");}
+    }
+    boolean ensureDetail(int model,boolean dual){
+        ArrayList<Integer> need=new ArrayList<>();
+        if(!Catalog.ready(a,model))need.add(model);
+        if(dual&&!Catalog.ready(a,Options.GUIDE))need.add(Options.GUIDE);
+        if(need.isEmpty())return true;
+        String msg=dual?"精细融合需要 Ultra 和高质量（Inst HQ 3）。":"伴奏保真预设需要 Ultra。也可以在首页「伴奏细节」使用当前模型。";
+        AlertDialog.Builder dialog=new AlertDialog.Builder(a).setTitle("准备伴奏模型")
+            .setMessage(msg+"\n\n可直接选择配套 ZIP，无需解压。安装后请重新选择方案。Ultra 仅供非商业使用。")
+            .setPositiveButton("导入模型包",(d,i)->{a.page(2);importPack();}).setNegativeButton("取消",null);
+        boolean offered=true;for(int id:need)if(Control.hidden(a,id))offered=false;
+        if(offered)dialog.setNeutralButton("加入下载",(d,i)->MobileTasks.queueModels(a,need));
+        dialog.show();return false;
+    }
+    final String[] presets={"默认快速","极速分离","高品质人声","高品质伴奏","极致分离","纯净干声","KTV 伴奏","低功耗","伴奏保真","精细融合"};
+    final int[] models={0,2,7,6,3,7,6,2,3,3};
     void preset(int n){
         int model=models[n],extra=n==5?8:n==6?5:0;
+        if(n>=8&&!ensureDetail(model,n==9))return;
         int need=!Catalog.ready(a,model)?model:!Catalog.ready(a,extra)?extra:0;
         if(need>0){
             if(Control.hidden(a,need)){a.toast("该模型暂不可用");return;}
@@ -78,19 +121,20 @@ final class Studio {
         p.edit().putInt("model",model).putInt("output",n==6?3:n==2||n==5?1:n==3?2:0)
          .putInt("threads",n==7?1:0).putInt("overlap",n==4?25:0).putInt("segment",0).putInt("gpu",n==7?0:1)
          .putBoolean("denoise",n==4||n==5).putBoolean("dereverb",n==5).putBoolean("ensemble",n==4)
-         .putString("presetName",presets[n]).apply();
+         .putInt("detail",n==8?1:n==9?2:0).putString("presetName",presets[n]).apply();
         a.refresh();a.toast("已应用"+presets[n]);
     }
     void presets(){
         String[] desc={"双轨 · 内置模型","双轨 · 极速轻量","只保留人声 · Voc FT","只保留伴奏 · Inst HQ 5","双轨 · Ultra 融合快速，耗时较长",
-            "人声 · Voc FT 加去混响","主唱、和声、伴奏三轨","单线程 · 极速轻量"};
+            "人声 · Voc FT 加去混响","主唱、和声、伴奏三轨","单线程 · 极速轻量","双轨 · Ultra，保留尾音","双轨 · Ultra + HQ 3，较慢"};
+        int[] order={8,9,0,1,2,3,4,5,6,7};
         String[] options=new String[presets.length+2];
-        for(int i=0;i<presets.length;i++)options[i]=presets[i]+"   ·   "+desc[i];
+        for(int i=0;i<presets.length;i++)options[i]=presets[order[i]]+"   ·   "+desc[order[i]];
         options[presets.length]="保存当前参数为个人预设";
         options[presets.length+1]="使用我的个人预设";
         new AlertDialog.Builder(a).setTitle("选择处理方式").setItems(options,(d,k)->{
             try{
-                if(k<presets.length)preset(k);
+                if(k<presets.length)preset(order[k]);
                 else if(k==presets.length){p.edit().putString("customPreset",Personal.pack(p,true).toString()).apply();a.toast("已保存当前预设");}
                 else{
                     Personal.apply(p,new org.json.JSONObject(p.getString("customPreset","")),true);
@@ -141,7 +185,7 @@ final class Studio {
             if(best>=0&&Catalog.ready(a,best))row("应用最快组合",Options.NAMES[best]+(p.getInt("bestGpu",0)==2?" · GPU":""),
                 "按短样本总耗时选择。移除额外融合及去混响。",()->{
                 p.edit().putInt("model",best).putInt("gpu",p.getInt("bestGpu",0)).putBoolean("ensemble",false)
-                    .putBoolean("dereverb",false).remove("presetName").apply();a.toast("已应用本机测试推荐");a.refresh();});
+                    .putBoolean("dereverb",false).remove("detail").remove("presetName").apply();a.toast("已应用本机测试推荐");a.refresh();});
         }
         ui.add(root,ui.button(report.isEmpty()?"开始性能测试":"重新测试","bolt",FILL,WHITE,v->a.benchmark()),15);
         ui.add(root,ui.txt("使用本机生成的 6 秒测试信号，测量加载与推理总耗时。只测试已安装的模型，不上传音频。结果不能代表长音频或音质。",13,MUTE,false),8);
@@ -215,11 +259,12 @@ final class Studio {
         option("分段重叠","overlap",new String[]{"模型默认","10%","25%","50%"},
                 new int[]{0,10,25,50},o.overlap,"相邻片段重复处理并交叉淡化。较高重叠可改善接缝，耗时也会增加。");
         toggle("MDX 双向降噪","denoise",false,"正反极性各推理一次再平均，可能减少电子杂音，耗时接近翻倍。仅作用于 MDX。");
-        toggle("双模型融合","ensemble",false,"主模型占 75%，辅助模型占 25%。快速模式搭配 HQ 3，其余搭配 MDX-Net 1。可对比残留和音色，需多跑一次分离。");
+        detailRow(o);
+        toggle("双模型融合","ensemble",false,"传统固定比例 75% + 25%，与伴奏保真和精细融合互斥。快速搭配 HQ 3，其余搭配 MDX-Net 1。");
         toggle("人声去混响","dereverb",false,"使用 Reverb HQ 处理人声拖尾，仅保存伴奏时跳过。");
         toggle("峰值归一化","normalize",false,"各轨单独调整到约 −1 dB，最多放大 4 倍。混音还原时建议关闭。");
         row("恢复专业参数默认值","","保留模型选择和导出文件。",()->{
-            p.edit().remove("presetName").remove("gpu").remove("threads").remove("segment").remove("overlap").remove("denoise").remove("ensemble").remove("dereverb").remove("normalize").apply();
+            p.edit().remove("presetName").remove("gpu").remove("threads").remove("segment").remove("overlap").remove("denoise").remove("ensemble").remove("detail").remove("dereverb").remove("normalize").apply();
             a.refresh();
         });
     }
@@ -227,7 +272,7 @@ final class Studio {
         if(Downloads.active>=0){
             LinearLayout box=ui.white(root,10);ui.pad(box,16,13);
             transfer=ui.add(box,ui.txt(Downloads.status,15,GREEN,true),0);
-            ui.add(box,ui.button("暂停下载",null,CARD,GREEN,v->Downloads.pause()),10);
+            ui.add(box,ui.button(Downloads.active==10+Models.DETAIL_PACK?"取消导入":"暂停下载",null,CARD,GREEN,v->Downloads.pause()),10);
         }else if(!Downloads.status.isEmpty())ui.add(root,ui.txt(Downloads.status,14,GREEN,true),12);
     }
     void speed(){
@@ -237,6 +282,7 @@ final class Studio {
     }
     void models(){
         title("模型管理","快速模型随应用安装。其他模型可按需下载，升级后保留。已下载 "+Catalog.mb(Catalog.space(a))+"。");
+        row("导入伴奏模型包","本地 ZIP","一次装好 Ultra 和高质量（Inst HQ 3），跳过已装模型。Ultra 仅限非商业用途。",this::importPack);
         row("下载中心","队列与测速","粘贴文件链接、查看进度、管理线路与限速。",a::downloads);
         option("下载线路","modelRoute",Models.ROUTES,null,p.getInt("modelRoute",0),
                 "自动测速会比较 GitHub、gh-proxy.com 和 ghproxy.net。中断时自动换线，指定线路时只用该线路。");
@@ -250,7 +296,7 @@ final class Studio {
         model(0,"快速","MDX-Net 1 · 内置，断网可用。");
         model(6,"Inst HQ 5","伴奏优先 · 比较乐器细节。");
         model(7,"Voc FT","人声优先 · 减少乐器串入。");
-        model(1,"高质量","Inst HQ 3 · 兼容旧版。");
+        model(1,"高质量","Inst HQ 3 · 可与 Ultra 精细融合。");
         title("附加处理","启用后将多执行一次推理。");
         model(5,"三轨分离","KARA · 分离主唱、和声、伴奏。");
         model(8,"人声去混响","Reverb HQ · 减少拖尾，也可能削弱气声。");

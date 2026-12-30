@@ -2,11 +2,11 @@
 
 手机本地分离人声、伴奏，也可以分成主唱、和声、伴奏三轨。**内置快速模型，另外 8 项模型和功能可按需安装**，首次启动即可断网分离。支持 Android 10 或更高版本的 64 位设备（arm64-v8a、x86_64）。
 
-**[下载 v2.3.1 安装包](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.3.1/UVR-Android-2.3.1-universal.apk)**　·　[发布说明和 SHA-256](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.3.1)
+**[下载 v2.4.0 正式版 APK](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Android-2.4.0-universal.apk)**　·　[离线模型包 ZIP](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Detail-Models.zip)　·　[发布说明和 SHA-256](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.4.0)
 
-[备用 1](https://gh-proxy.com/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.3.1/UVR-Android-2.3.1-universal.apk)　·　[备用 2](https://ghproxy.net/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.3.1/UVR-Android-2.3.1-universal.apk)。两条备用线路均为第三方服务。请核对发布页的 SHA-256。
+安装包约 46.49 MB，内置快速模型。**2.2.0、2.3.0 和 2.3.1** 可以在「我的 → 软件更新」获取约 15.05 MB 的增量包。首次安装或更早版本请下载 APK。已装 2.4.0 自测版的用户请手动覆盖安装此正式版，无需卸载。兼容模型和原有记录会保留。
 
-完整包约 46.47 MB。**2.3.0 和 2.2.0** 可在「我的 → 软件更新」获取约 15.04 MB 的增量更新。首次安装或更早版本请下载 `universal.apk`，直接覆盖安装。原有记录和已安装的兼容模型会保留。
+APK 备用下载　[线路 1](https://gh-proxy.com/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Android-2.4.0-universal.apk)　·　[线路 2](https://ghproxy.net/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Android-2.4.0-universal.apk)。两条线路均由第三方提供，请核对发布页的 SHA-256。
 
 **旧版模型下载提醒**　2.1.0 和 2.1.1 的全模型安装包已停止提供，历史版本说明仍保留。2.2.0 用户请先升级再下载模型。如果手机里已保存 2.1.1 完整包，仍可离线导入，无需安装旧版。
 
@@ -20,9 +20,19 @@
 
 1. 选择音频。长按可多选，也可从文件管理器分享一首音频。支持系统能解码的单声道与双声道文件，包括 MP3、WAV、M4A、FLAC。
 2. 点击「分离模型」直接切换模型。想要更少串音，建议先试听 Ultra。想节省时间，可以试试极速轻量。
-3. 点「多模型同步试听」，选 2～4 个已安装模型，指定同一片段（10、15、30 或 60 秒）。播放时点选其他模型的音轨可在相同位置切换。选定后可直接处理全曲。试听结果也会保存。
+3. 点「对比试听 · 原版与保真」，选 2～4 个方案，指定同一片段（10、15、30 或 60 秒）。播放时点选其他模型的音轨可在相同位置切换。选定后可直接处理全曲。试听结果也会保存。
 4. 选好后点「开始分离」。允许通知可以在后台查看进度。批量任务按顺序执行，取消或异常时保留已经完成的文件。
 5. 在完成页切换音轨、拖动进度条、变速变调或循环试听。混音可调各轨音量并另存为一个文件。速度和音调仅影响试听。记录保留最近 30 次导出。
+
+## 2.4.0 的伴奏细节
+
+分离后如果镲片变薄、吉他拨弦声变轻，或混响尾音过早消失，可以先对比同一段 15 秒的伴奏。选「对比试听 · 原版与保真」，在两个伴奏按钮之间切换，再用更喜欢的方案处理全曲。新功能默认关闭。
+
+- **伴奏保真**　首页「伴奏细节」可配合当前模型使用，包括内置快速模型。简易模式的「智能模式 → 伴奏保真」预设会选用 Ultra。
+- **精细融合**　预设使用 Ultra 和 Inst HQ 3。需要两次分离，耗时更长，临时文件约占 10.6 MB/分钟。
+- **离线导入**　下载 [Ultra 和 Inst HQ 3 模型包](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Detail-Models.zip)（约 143.30 MB），在「模型 → 导入伴奏模型包」直接选 ZIP，无需解压。已装模型会跳过。Ultra 仅限非商业用途，见[模型声明](app/src/main/assets/nvs-p-v5-NOTICE.txt)。
+
+保留更多乐器细节也可能带回少量人声。查看[同段试听界面](docs/detail-preview.png)和[实测结果与限制](docs/detail-testing.md)。
 
 ## 2.3.1 的模型加载
 

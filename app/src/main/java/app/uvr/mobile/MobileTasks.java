@@ -19,6 +19,12 @@ final class MobileTasks implements Depot.BuiltIn {
         while(busy()){if(Depot.paused&&!Downloads.paused)pause();SystemClock.sleep(210);}
         if(!Downloads.succeeded)throw new IOException(Downloads.status);
     }
+    static void queueModels(Activity a,java.util.List<Integer> ids){
+        try{
+            for(int id:ids)Depot.add(a,"",Catalog.name(id),"",id,false,false);
+            Depot.kick(a);a.startActivity(new Intent(a,TransferCenter.class));
+        }catch(Exception e){android.widget.Toast.makeText(a,"请先清理已完成的下载记录",1).show();}
+    }
     static void queue(Activity a,int id,boolean use){
         try{
             if(id==0){

@@ -58,7 +58,7 @@ final class Catalog {
     static int missing(Context c,Options o){
         if(o.output==3&&!ready(c,5))return 5;
         if(o.dereverb&&!ready(c,8))return 8;
-        if(o.ensemble&&o.model==0&&!ready(c,1))return 1;
+        if((o.detail==2||o.ensemble&&o.model==0)&&!ready(c,Options.GUIDE))return Options.GUIDE;
         return 0;
     }
     static String stage(Context c,Asset a)throws IOException{
@@ -79,6 +79,7 @@ final class Catalog {
         SharedPreferences p=TrackPair.prefs(c);
         SharedPreferences.Editor ed=p.edit().remove("presetName");
         if(p.getInt("model",2)==id)ed.putInt("model",0);
+        if(p.getInt("detail",0)==2&&(id==Options.GUIDE||p.getInt("model",2)==id))ed.putInt("detail",1);
         if(id==5&&p.getInt("output",0)==3)ed.putInt("output",0);
         if(id==8)ed.putBoolean("dereverb",false);
         if(id==1&&p.getInt("model",2)==0)ed.putBoolean("ensemble",false);

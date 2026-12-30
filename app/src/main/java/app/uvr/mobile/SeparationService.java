@@ -63,12 +63,13 @@ public final class SeparationService extends Service {
             if(current!=null&&!current.done)return;
             if(constrained(app)){clearIdle();return;}
             Options o=new Options(app);
-            if(o.model>=2&&o.model<=4){clearIdle();return;}
+            int first=o.detail==2?Options.GUIDE:o.model;
+            if(first>=2&&first<=4){clearIdle();return;}
             try{
                 initLibrary();
-                String path=o.model==0?null:Catalog.stage(app,Catalog.MODELS[o.model]);
-                if(o.gpu==0||!hasVulkan(o.model,o.threads,path))
-                    prepareMdx(app.getAssets(),o.model,path,o.threads,false,null);
+                String path=first==0?null:Catalog.stage(app,Catalog.MODELS[first]);
+                if(o.gpu==0||!hasVulkan(first,o.threads,path))
+                    prepareMdx(app.getAssets(),first,path,o.threads,false,null);
             }catch(Exception|LinkageError|OutOfMemoryError ignored){
                 // The foreground load will report any actual model problem.
             }finally{scheduleEviction();}
@@ -197,7 +198,8 @@ public final class SeparationService extends Service {
 
     private native long runNative(AssetManager mgr, int input, int rate, int channels, int vocal,
                                   int music,int id,String modelPath,boolean small,MobileModel mobile,boolean ultra,
-                                  int gpu,int overlap,int segment,int threads,boolean denoise,int start,int duration,long resume)throws IOException;
+                                  int gpu,int overlap,int segment,int threads,boolean denoise,int start,int duration,long resume,
+                                  boolean detail,int guideFd)throws IOException;
     private long prior,recorded,lastStamp;
     private boolean tracking;
     private int benchGpu;
@@ -340,6 +342,10 @@ public final class SeparationService extends Service {
                 ParcelFileDescriptor.MODE_READ_WRITE|(at>0?0:ParcelFileDescriptor.MODE_TRUNCATE));
     }
     private long split(File src,int rate,int channels,File voice,File music,int id,boolean small)throws IOException{
+        return split(src,rate,channels,voice,music,id,small,false,null);
+    }
+    private long split(File src,int rate,int channels,File voice,File music,int id,boolean small,
+                       boolean detail,File guide)throws IOException{
         Options opt=job.opt;
         boolean kara=id==5,mobile=id>=2&&id<=4;
         int gpu=mobile||small?0:job.benchmark?benchGpu:opt.gpu;
@@ -362,14 +368,18 @@ public final class SeparationService extends Service {
         mdxMode=gpu;mdxPending=gpu!=0;
         if(!kara&&id!=8)backend=id==4?"NPU · Hexagon":"CPU";
         action=job.benchmark?"正在测试推理":kara?"正在拆分和声":id==8?"正在去混响":"正在分离音轨";
+        if(guide!=null)action="精细融合 · 2/2";
+        else if(detail)action="保留伴奏细节";
+        else if(opt.detail==2&&id==Options.GUIDE)action="分析参考伴奏 · 1/2";
         if(gpu!=0)prefs.edit().putBoolean("gpuCrash",true).commit();
         if(id==4)prefs.edit().putBoolean("npuCrash",true).commit();
         try(ParcelFileDescriptor in=ParcelFileDescriptor.open(src,ParcelFileDescriptor.MODE_READ_ONLY);
             ParcelFileDescriptor v=writer(voice,at); ParcelFileDescriptor m=writer(music,at);
+            ParcelFileDescriptor ref=guide==null?null:ParcelFileDescriptor.open(guide,ParcelFileDescriptor.MODE_READ_ONLY);
             MobileModel engine=mobile?new MobileModel(this,id,opt.threads):null){
             long result=runNative(getAssets(),in.getFd(),rate,channels,v==null?-1:v.getFd(),m==null?-1:m.getFd(),
                     id,path,small,engine,id==3||id==4,gpu,opt.overlap,
-                    opt.segment,opt.threads,opt.denoise,0,0,at);
+                    opt.segment,opt.threads,opt.denoise,0,0,at,detail,ref==null?-1:ref.getFd());
             if(!mobile&&result>0)reportMdx();
             return result;
         } finally {
@@ -425,7 +435,7 @@ public final class SeparationService extends Service {
             if(Build.VERSION.SDK_INT==29||o.stamp)name+=new java.text.SimpleDateFormat(" yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
             if(job.repair!=null)name+=" (局部修复)";
             else if(job.seconds>0)name+=" (试听 "+job.startSec+"s)";
-            if(job.compare!=null)name+=" "+Options.NAMES[o.model];
+            if(job.compare!=null)name+=" "+o.name();
             File[] files;String[] labels;String mode=Options.NAMES[o.model];
             long frames;
             if(job.old!=null){
@@ -463,19 +473,34 @@ public final class SeparationService extends Service {
                 job.check();
                 long samples=(long)(pcm.length()/(2.*info.channels)*44100/info.rate);
                 if(job.seconds>0)samples=Math.min(samples,44100L*job.seconds);
-                long bytes=samples*4*(o.count()+(o.output==3?1:0)+(o.ensemble?3:1)+(o.dereverb?1:0)+(o.keep?o.count():0));
+                long bytes=samples*4*(o.count()+(o.output==3?1:0)+(o.ensemble?3:1)+(o.detail==2?1:0)+(o.dereverb?1:0)+(o.keep?o.count():0));
                 if(getCacheDir().getUsableSpace()<bytes+16777216)
                     throw new IOException("处理和保存还需约 "+(bytes/1000000+17)+" MB 临时空间");
                 boolean small=constrained(this);
                 File v=o.output==2?null:cache("voice"),m=o.output==1?null:cache("music");
                 int end=o.codec==1?93:79;
-                lo=8;hi=8+(end-8)/(1+(o.output==3?1:0)+(o.ensemble?1:0)+(o.dereverb?1:0));
+                int passes=1+(o.output==3?1:0)+(o.ensemble?1:0)+(o.dereverb?1:0);
+                lo=8;
+                File guide=null;
+                String guideBackend=null;
+                if(o.detail==2){
+                    // One temporary stereo track. Rebuild it on resume; only
+                    // the primary, corrected output is checkpointed.
+                    guide=cache("reference");
+                    hi=lo+(end-lo)/(passes+1);
+                    long n=split(pcm,info.rate,info.channels,null,guide,Options.GUIDE,small);
+                    job.check();
+                    if(n<=0||guide.length()!=44+n*4)throw new IOException("参考伴奏不完整");
+                    guideBackend=backend;
+                    lo=hi;
+                }
+                hi=lo+(end-lo)/passes;
                 try {
                     int selected=o.model;
                     if((selected==2||selected==3)&&!MobileModel.compatible()){
                         selected=0;mode="快速（兼容模式）";
                     }
-                    frames=split(pcm,info.rate,info.channels,v,m,selected,small);
+                    frames=split(pcm,info.rate,info.channels,v,m,selected,small,o.detail>0,guide);
                     if(selected==4)TrackPair.prefs(this).edit().putString("npuStatus","上次已启用 Hexagon NPU").apply();
                 }catch(Exception | LinkageError ex){
                     job.check();
@@ -484,9 +509,14 @@ public final class SeparationService extends Service {
                     TrackPair.prefs(this).edit().putString("npuStatus","已回退 CPU · "+(ex instanceof IOException?ex.getMessage():"运行库异常")).apply();
                     int alt=MobileModel.compatible()&&Catalog.ready(this,3)?3:0;
                     mode=Options.NAMES[alt]+"（回退）";
-                    frames=split(pcm,info.rate,info.channels,v,m,alt,small);
+                    frames=split(pcm,info.rate,info.channels,v,m,alt,small,o.detail>0,guide);
                 }
                 job.check();
+                if(guide!=null){
+                    guide.delete();
+                    if(!backend.equals(guideBackend))backend+=" + "+guideBackend;
+                }
+                if(o.detail>0)mode+=" · "+Options.DETAIL[o.detail];
                 if(job.checkpoint()&&(o.ensemble||o.dereverb||o.output==3))
                     Checkpoint.prefs(this).edit().putLong("at",0).commit();
                 if(o.ensemble&&mode.startsWith(Options.NAMES[0])&&!Catalog.ready(this,1)){
