@@ -285,7 +285,7 @@ final class Studio {
         row("导入伴奏模型包","本地 ZIP","一次装好 Ultra 和高质量（Inst HQ 3），跳过已装模型。Ultra 仅限非商业用途。",this::importPack);
         row("下载中心","队列与测速","粘贴文件链接、查看进度、管理线路与限速。",a::downloads);
         option("下载线路","modelRoute",Models.ROUTES,null,p.getInt("modelRoute",0),
-                "自动测速会比较 GitHub、gh-proxy.com 和 ghproxy.net。中断时自动换线，指定线路时只用该线路。");
+                "自动模式优先使用已启用的个人专线，再比较公开线路。指定线路时只用所选线路。");
         transfer();speed();
         model(2,"极速轻量","Standard · 长音频优先，适合手机 CPU。");
         model(3,"Ultra","RoFormer · 尝试改善串音，限非商业用途。");
@@ -380,13 +380,17 @@ final class Studio {
                 MobileTasks.queue(a,-2,false);
             });
         }
+        boolean direct=PrivateLine.get(a)!=null;
+        row("个人专线",direct?"已启用":"输入激活码",direct?
+                "自动模式优先使用个人专线。连接失败时自动尝试公开线路。":
+                "可选功能。无需激活即可下载模型和安装公开更新。",()->PrivateLine.edit(a,a::refresh,false));
         row("清理更新缓存","","删除安装包和未完成的补丁，不影响模型或音频。",()->{
             if(Downloads.active>=0){a.toast("请先暂停下载");return;}
             new AlertDialog.Builder(a).setTitle("清理更新缓存？").setNegativeButton("取消",null)
                 .setPositiveButton("清理",(d,k)->{long size=Downloads.prune(a,null,true);Downloads.status="";a.refresh();a.toast("已释放 "+Catalog.mb(size));}).show();
         });
         option("更新线路","route",new String[]{"自动","备用线路","GitHub 直连"},null,p.getInt("route",0),
-                "自动模式同时查询 GitHub 与备用源。网络受限可选备用线路，经 jsDelivr、gh-proxy.com 或 ghproxy.net 读取公开文件。音频始终留在本机。");
+                "仅上一正式版使用增量包，跨版本直接下载完整包。自动模式查询可用的专线、GitHub 和备用源。网络受限可选备用线路，经 jsDelivr、gh-proxy.com 或 ghproxy.net 读取公开文件。音频始终留在本机。");
         speed();
         toggle("后台自动检查","auto",true,"连接网络时约每 12 小时检查一次版本和公告。时间由系统调度。");
         toggle("Wi-Fi 自动下载","wifi",false,"发现新版且当前为非计费 Wi-Fi 时开始下载。安装需在系统界面确认。");

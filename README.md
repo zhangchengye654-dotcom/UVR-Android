@@ -2,11 +2,11 @@
 
 手机本地分离人声、伴奏，也可以分成主唱、和声、伴奏三轨。**内置快速模型，另外 8 项模型和功能可按需安装**，首次启动即可断网分离。支持 Android 10 或更高版本的 64 位设备（arm64-v8a、x86_64）。
 
-**[下载 v2.4.0 正式版 APK](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Android-2.4.0-universal.apk)**　·　[离线模型包 ZIP](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Detail-Models.zip)　·　[发布说明和 SHA-256](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.4.0)
+**[下载 v2.4.1 正式版 APK](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.1/UVR-Android-2.4.1-universal.apk)**　·　[离线模型包 ZIP](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Detail-Models.zip)　·　[发布说明和 SHA-256](https://github.com/zhangchengye654-dotcom/UVR-Android/releases/tag/v2.4.1)
 
-安装包约 46.49 MB，内置快速模型。**2.2.0、2.3.0 和 2.3.1** 可以在「我的 → 软件更新」获取约 15.05 MB 的增量包。首次安装或更早版本请下载 APK。已装 2.4.0 自测版的用户请手动覆盖安装此正式版，无需卸载。兼容模型和原有记录会保留。
+安装包约 46.49 MB。**2.4.0 正式版**可以进入「我的 → 软件更新 → 立即检查」，下载约 0.92 MB 的增量包。更早的版本直接下载完整 APK。覆盖安装可保留已安装的兼容模型和原有记录。若补丁合成失败，请在软件更新页选择「改用完整包」。
 
-APK 备用下载　[线路 1](https://gh-proxy.com/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Android-2.4.0-universal.apk)　·　[线路 2](https://ghproxy.net/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.0/UVR-Android-2.4.0-universal.apk)。两条线路均由第三方提供，请核对发布页的 SHA-256。
+APK 备用下载　[线路 1](https://gh-proxy.com/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.1/UVR-Android-2.4.1-universal.apk)　·　[线路 2](https://ghproxy.net/https://github.com/zhangchengye654-dotcom/UVR-Android/releases/download/v2.4.1/UVR-Android-2.4.1-universal.apk)。两条线路均由第三方提供，请核对发布页的 SHA-256。
 
 **旧版模型下载提醒**　2.1.0 和 2.1.1 的全模型安装包已停止提供，历史版本说明仍保留。2.2.0 用户请先升级再下载模型。如果手机里已保存 2.1.1 完整包，仍可离线导入，无需安装旧版。
 
@@ -23,6 +23,12 @@ APK 备用下载　[线路 1](https://gh-proxy.com/https://github.com/zhangcheng
 3. 点「对比试听 · 原版与保真」，选 2～4 个方案，指定同一片段（10、15、30 或 60 秒）。播放时点选其他模型的音轨可在相同位置切换。选定后可直接处理全曲。试听结果也会保存。
 4. 选好后点「开始分离」。允许通知可以在后台查看进度。批量任务按顺序执行，取消或异常时保留已经完成的文件。
 5. 在完成页切换音轨、拖动进度条、变速变调或循环试听。混音可调各轨音量并另存为一个文件。速度和音调仅影响试听。记录保留最近 30 次导出。
+
+## 2.4.1 的下载与更新
+
+- 公开模型、音频分离和应用更新无需激活。受邀设备可以在「我的 → 软件更新 → 个人专线」输入激活码。启用后，自动模式优先从专线获取模型和更新包，连接失败时再尝试公开线路。
+- 激活码在设备上验证并加密保存，可在同一页面停用。专线只用于内置模型和签名更新，普通自定义下载不携带专线凭据。
+- 每个新版本只给上一正式版制作增量包。应用通过签名清单判断当前版本是否适用。
 
 ## 2.4.0 的伴奏细节
 
@@ -99,7 +105,7 @@ APK 备用下载　[线路 1](https://gh-proxy.com/https://github.com/zhangcheng
 
 ## 联网和更新
 
-音频始终在本机处理。联网用于检查版本、读取公告与设置、测速，以及用户选择的下载和反馈。设置中的「更新线路」可选自动、备用线路、GitHub 直连。自动模式会同时访问 GitHub、jsDelivr、gh-proxy.com 和 ghproxy.net，备用线路优先使用公开备用源。备用源提供的版本清单与公告需要通过本应用的签名校验。后台检查默认开启，约每 12 小时一次，受系统调度和网络影响。自动下载默认关闭，打开后会在非计费 Wi-Fi 上开始下载。已安装 2.2.0 及以上版本且有匹配补丁时，优先下载差异并在本机还原 APK。若不匹配或合成失败，请选「改用完整包」。升级会检查文件 SHA-256、应用包名、版本和签名。前台会调起系统安装器，后台可通过通知或更新页继续。首次需要允许此来源安装应用，每次安装由用户确认。
+音频始终在本机处理。联网用于检查版本、读取公告与设置、测速，以及用户选择的下载和反馈。设置中的「更新线路」可选自动、备用线路、GitHub 直连。自动模式会同时访问 GitHub、jsDelivr、gh-proxy.com 和 ghproxy.net，备用线路优先使用公开备用源。备用源提供的版本清单与公告需要通过本应用的签名校验。后台检查默认开启，约每 12 小时一次，受系统调度和网络影响。自动下载默认关闭，打开后会在非计费 Wi-Fi 上开始下载。当本机为上一正式版且有匹配补丁时，优先下载差异并在本机还原 APK。若不匹配或合成失败，请选「改用完整包」。升级会检查文件 SHA-256、应用包名、版本和签名。前台会调起系统安装器，后台可通过通知或更新页继续。首次需要允许此来源安装应用，每次安装由用户确认。
 
 2.3.0 支持签名公告的分类、定时展示、置顶和版本筛选。签名设置可提供首页横幅、默认主题色、模型推荐与可见性、更新提示、暂停自动下载和额外的公开资源代理前缀。模型和安装包仍须通过应用内置的独立校验。普通用户只需安装 UVR 分轨。
 

@@ -31,7 +31,7 @@ class PublishFeed {
         if(args.length==5){
             Path patch=Path.of(args[4]);
             String bases=Files.readString(patch.resolveSibling(patch.getFileName().toString().replace(".zip",".bases"))).trim();
-            if(!bases.matches("[0-9.,]{5,180}")||!patch.getFileName().toString().equals("UVR-Android-"+args[1]+"-delta.zip"))throw new IllegalArgumentException();
+            if(!bases.matches("[0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}")||!patch.getFileName().toString().equals("UVR-Android-"+args[1]+"-delta.zip"))throw new IllegalArgumentException();
             String patchHash=HexFormat.of().formatHex(digest.digest(Files.readAllBytes(patch)));
             String message=String.join("\n","uvr-delta-v1",args[1],sha,bases,""+Files.size(patch),patchHash);
             sig.update(message.getBytes(StandardCharsets.UTF_8));

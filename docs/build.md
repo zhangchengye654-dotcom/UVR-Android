@@ -71,11 +71,11 @@ UVR v5.6 提供了 [MDX 参数与分离方法](https://github.com/Anjok07/ultima
 3. 在已设置 UVR_STORE_PASS 的本地进程中用同一把 RSA 签名密钥和别名 uvr 生成签名清单。示例中的 notes.txt 是 UTF-8 纯文本更新说明。电脑端更新公告需同步生成清单。手机端独立签发 `mobile`、`timed`、`control`，更新程序时保留这三个字段。更新版本时先同步主分支，保留较新的手机公告。
 
 ```powershell
-python tools/delta.py build/UVR-Android-2.4.0-universal.apk
-& "$env:JAVA_HOME\bin\java.exe" tools/PublishFeed.java C:\keys\release.p12 2.4.0 build/UVR-Android-2.4.0-universal.apk notes.txt build/UVR-Android-2.4.0-delta.zip
+python tools/delta.py build/UVR-Android-2.4.1-universal.apk
+& "$env:JAVA_HOME\bin\java.exe" tools/PublishFeed.java C:\keys\release.p12 2.4.1 build/UVR-Android-2.4.1-universal.apk notes.txt build/UVR-Android-2.4.1-delta.zip
 ```
 
-4. 差分脚本查找 build 中的旧版正式安装包，并输出 .zip 和 .bases。没有合适的旧版时跳过脚本，省略签名命令最后一个参数。用 tests/CheckDelta.java 对每个支持的旧版本验证合成结果。
+4. 从下一次发布起，只做上一正式版到新版的增量包。先保留上一版 update.json，差分脚本会检查上一版 APK 的版本与摘要，再输出 .zip 和 .bases。跨版本客户端直接获取完整 APK。上一版缺失或不兼容时只发布完整包，签名命令省略增量包参数。用 tests/CheckDelta.java 验证上一版能逐字节合成新版，避免复用更早的增量文件。
 
 5. 在 GitHub Release 草稿中上传 APK、对应的 .sha256、已生成的差分 ZIP 和 build/lame-3.100.tar.gz。发布伴奏模型包时，用 `python tools/detail-pack.py UVR-Detail-Models.zip` 打包两份已校验的权重与许可文件，附上 SHA-256 和非商业使用说明。核对各文件大小与摘要。发布正式版本并设为 Latest。标签形如 v2.4.0。将签名后的 update.json 提交到 main，供备用线路读取。请勿提交密钥或密码。
 6. 客户端并发检查 GitHub 最新正式版和配置的清单源，选择有效结果中的较高版本。清单以 SHA256withRSA 验证，数据含版本、字节数、SHA-256、更新说明及公告。下载地址根据固定仓库与版本生成。更新包根据 SHA-256、包名、版本名、递增版本代码和当前签名证书校验，经只读 ContentProvider 交给系统安装器。第三方缓存有延迟，发布后请测试直连和备用线路。

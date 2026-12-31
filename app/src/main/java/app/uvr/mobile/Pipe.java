@@ -25,6 +25,7 @@ final class Pipe {
     // Discard redirect targets with this transfer. An expired target is resolved afresh.
     final ConcurrentHashMap<String,String> redirects=new ConcurrentHashMap<>();
     boolean ranked;
+    PrivateLine mirror;
     List<String> lines;
     Pipe(Context c,String url,File tmp,long size,String hash,BooleanSupplier stopped,Consumer<String> update){
         this.c=c;this.url=url;this.tmp=tmp;this.size=size;this.hash=hash;this.stopped=stopped;this.update=update;
@@ -88,7 +89,7 @@ final class Pipe {
         guard();
         String original=lines.get(index)+url,target=redirects.get(original);
         HttpURLConnection connection;
-        try{connection=Routes.open(target==null?original:target,first,last,false,validator);}
+        try{connection=mirror==null?Routes.open(target==null?original:target,first,last,false,validator):mirror.asset(url,first,last);}
         catch(IOException expired){
             if(target==null)throw expired;
             redirects.remove(original,target);guard();
@@ -101,7 +102,7 @@ final class Pipe {
             if(h.getResponseCode()!=206||!exact.equals(h.getHeaderField("Content-Range"))||
                     h.getContentLengthLong()>=0&&h.getContentLengthLong()!=last-first+1)
                 throw new IOException("线路不支持精确分段");
-            if(!hash.isEmpty()&&!original.equals(h.getURL().toExternalForm()))redirects.put(original,h.getURL().toExternalForm());
+            if(mirror==null&&!hash.isEmpty()&&!original.equals(h.getURL().toExternalForm()))redirects.put(original,h.getURL().toExternalForm());
             return new FilterInputStream(h.getInputStream()){
                 public int read(byte[] b,int off,int n)throws IOException{
                     int r=super.read(b,off,n);if(r>0)Meter.throttle(r,stopped);return r;
@@ -111,7 +112,7 @@ final class Pipe {
         }catch(IOException e){redirects.remove(original);live.remove(h);h.disconnect();throw e;}
     }
     void progress(int i,int n,long done,long speed){
-        Meter.report(lines.size()==1&&lines.get(i).isEmpty()&&!url.startsWith(Routes.ROOT)?"直连":Routes.label(lines.get(i)),n,done,speed);
+        Meter.report(mirror!=null?"专线":lines.size()==1&&lines.get(i).isEmpty()&&!url.startsWith(Routes.ROOT)?"直连":Routes.label(lines.get(i)),n,done,speed);
         update.accept(Meter.message);
     }
     void transfer(JSONArray blocks)throws IOException{
@@ -155,7 +156,7 @@ final class Pipe {
     }
     void sequential(String line)throws IOException{
         guard();
-        HttpURLConnection h=Routes.open(line+url,-1,-1,false,null);
+        HttpURLConnection h=mirror==null?Routes.open(line+url,-1,-1,false,null):mirror.asset(url,-1,-1);
         live.add(h);
         try{
             if(h.getResponseCode()!=200||size>0&&h.getContentLengthLong()>0&&size!=h.getContentLengthLong())throw new IOException("文件长度不匹配");

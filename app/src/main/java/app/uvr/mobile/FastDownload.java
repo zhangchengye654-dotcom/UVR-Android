@@ -26,7 +26,19 @@ final class FastDownload {
         }catch(JSONException e){throw new IOException("模型清单格式异常",e);}
         Pipe task=new Pipe(c,a.url,tmp,a.size,a.hash,()->paused,s->status=label+" · "+s);
         task.lines=lines;
-        task.transfer(parts);
+        PrivateLine line=mode==0?PrivateLine.get(c):null;
+        boolean delivered=false;
+        if(line!=null&&(model||a.url.startsWith(Catalog.RELEASE))){
+            String path=model?"models/"+a.name:"github/releases/"+a.url.substring(Catalog.RELEASE.length());
+            Pipe direct=new Pipe(c,path,tmp,a.size,a.hash,()->paused,s->status=label+" · 专线 · "+s);
+            direct.mirror=line;
+            try{direct.transfer(parts);delivered=true;}
+            catch(IOException failed){
+                direct.guard();
+                status=label+" · 专线不可用，切换公开线路";
+            }
+        }
+        if(!delivered)task.transfer(parts);
         task.guard();
         status="正在校验 · "+label;
         try{verify(a,tmp);}catch(IOException e){tmp.delete();RangeTransfer.map(tmp).delete();throw e;}

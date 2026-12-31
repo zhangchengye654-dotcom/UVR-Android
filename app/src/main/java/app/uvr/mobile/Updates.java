@@ -16,7 +16,7 @@ import org.json.*;
 import static app.uvr.mobile.Catalog.*;
 
 final class Updates {
-    static final String VERSION="2.4.0";
+    static final String VERSION="2.4.1";
     static final long PERIOD=12*3600000L;
     static final int JOB=203;
     static final AtomicBoolean checking=new AtomicBoolean();
@@ -28,7 +28,7 @@ final class Updates {
     static final String[] SOURCES={FEED,RAW+"update.json","https://cdn.jsdelivr.net/gh/"+REPO+"@main/update.json",
             "https://fastly.jsdelivr.net/gh/"+REPO+"@main/update.json","https://gcore.jsdelivr.net/gh/"+REPO+"@main/update.json",
             Downloads.PROXIES[0]+RAW+"update.json",Downloads.PROXIES[1]+RAW+"update.json"};
-    static final ExecutorService NETWORK=Executors.newFixedThreadPool(SOURCES.length);
+    static final ExecutorService NETWORK=Executors.newFixedThreadPool(SOURCES.length+1);
 
     static void schedule(Context c){
         SharedPreferences p=TrackPair.prefs(c);
@@ -90,7 +90,7 @@ final class Updates {
         return new String(Base64.getDecoder().decode(base64),StandardCharsets.UTF_8);
     }
     private static Release read(Context c,int route)throws Exception{
-        JSONObject data=new JSONObject(Downloads.json(SOURCES[route],route==0?512*1024:64*1024));
+        JSONObject data=new JSONObject(route<0?PrivateLine.feed(c):Downloads.json(SOURCES[route],route==0?512*1024:64*1024));
         Release r=new Release();r.route=route;
         if(route==0){
             if(data.optBoolean("draft")||data.optBoolean("prerelease"))throw new IOException();
@@ -129,7 +129,7 @@ final class Updates {
                 long bytes=d.getLong("size");
                 String patchData=String.join("\n","uvr-delta-v1",r.version,r.hash,bases,Long.toString(bytes),sha);
                 verifier.initVerify(root);verifier.update(patchData.getBytes(StandardCharsets.UTF_8));
-                if(bytes>0&&bytes<r.size&&sha.matches("[0-9a-f]{64}")&&Arrays.asList(bases.split(",")).contains(VERSION)
+                if(bytes>0&&bytes<r.size&&sha.matches("[0-9a-f]{64}")&&VERSION.equals(bases)
                         &&verifier.verify(Base64.getDecoder().decode(d.getString("signature"))))r.delta=d;
             }catch(Exception ignored){}
         }
@@ -141,6 +141,7 @@ final class Updates {
     // TLS timeout can keep the settings screen in the checking state indefinitely.
     private static Release query(Context c,int mode)throws Exception {
         int[] routes=mode==2?new int[]{0,1}:mode==1?new int[]{2,3,4,5,6}:new int[]{0,1,2,3,4,5,6};
+        if(mode==0&&PrivateLine.get(c)!=null){routes=Arrays.copyOf(routes,routes.length+1);routes[routes.length-1]=-1;}
         CompletionService<Release> q=new ExecutorCompletionService<>(NETWORK);
         List<Future<Release>> tasks=new ArrayList<>();
         for(int i:routes)tasks.add(q.submit(()->read(c,i)));
@@ -153,7 +154,7 @@ final class Updates {
                 Release r;
                 try{r=f.get();}catch(ExecutionException e){continue;}
                 if(best==null||newer(r.version,best.version)||r.version.equals(best.version)&&
-                        (r.fresh>best.fresh||r.fresh==best.fresh&&(r.route==1||best.news==null&&r.news!=null))){
+                        (r.fresh>best.fresh||r.fresh==best.fresh&&(r.route<0||r.route==1&&best.route>=0||best.news==null&&r.news!=null))){
                     best=r;
                     if(!newer(VERSION,r.version))deadline=Math.min(deadline,android.os.SystemClock.elapsedRealtime()+2200);
                 }
@@ -174,7 +175,7 @@ final class Updates {
                 Release r=query(c,mode);
                 String v=r.version;
                 SharedPreferences.Editor edit=p.edit();
-                String via=r.route<2?"GitHub":r.route<5?"jsDelivr":"备用 "+(r.route-4);
+                String via=r.route<0?"专线":r.route<2?"GitHub":r.route<5?"jsDelivr":"备用 "+(r.route-4);
                 if(newer(VERSION,v)||available(c)!=null&&newer(p.getString("next",""),v)){
                     message="线路数据较旧，请稍后重试";
                     return;
@@ -192,7 +193,7 @@ final class Updates {
                 if(newer(v,VERSION)){
                     if(r.delta!=null)edit.putString("deltaFor",v).putString("deltaBase",VERSION)
                         .putString("deltaHash",r.delta.getString("sha256")).putLong("deltaSize",r.delta.getLong("size"));
-                    else if(!v.equals(p.getString("deltaFor","")))edit.remove("deltaFor");
+                    else edit.remove("deltaFor").remove("deltaBase");
                     edit.putString("next",v).putLong("size",r.size).putString("digest",r.hash)
                             .putString("changes",r.notes.substring(0,Math.min(1200,r.notes.length()))).apply();
                     Asset a=available(c);if(a==null)throw new IOException();
